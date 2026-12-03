@@ -98,7 +98,8 @@ run_ko() {
 
 # Like run_ko, but in-process: init_run + run_paths of the sourced knockout in a
 # subshell (state isolation; die exits only the subshell). Mirrors main: strict
-# mode, own dir first on PATH, exit 1 on test errors.
+# mode, own dir first on PATH, exit 1 on test errors. One progress line per test,
+# or compact progress with KO_COMPACT=1.
 run_unit() {
   local out_file="$1"
   local err_file="$2"
@@ -110,6 +111,7 @@ run_unit() {
   (
     set -euo pipefail
     PATH="$(dirname "$KO_UNDER_TEST"):$PATH"
+    SINGLE_TEST_PROGRESS=$(( ${KO_COMPACT:-0} ? 0 : 1 ))
     init_run "$kt"
     run_paths "$@"
     [[ "$had_test_error" -eq 0 ]]
@@ -149,7 +151,7 @@ t_int_usage_without_args() {
   cd "$d"
   run_ko "$out" "$err"
   cd "$here"
-  assert_eq "1" "$KO_RC" "usage should exit 1" || return
+  assert_eq "2" "$KO_RC" "no test dir should exit 2" || return
   assert_file_empty "$out" || return
   assert_eq 'knockout.sh: Run failed, no test directory here (Either in knockout-tests/ or .knockout-tests marker). Stop.' "$(<"$err")" "one make-style line, no usage" || return
 }
@@ -181,14 +183,14 @@ t_int_version() {
     { fail_msg "-V: expected exactly one line with the embedded GIT value"; return 1; }
 
   run_ko "$out" "$err" run --version
-  assert_eq "1" "$KO_RC" "run --version should be rejected" || return
+  assert_eq "2" "$KO_RC" "run --version should be rejected" || return
   assert_file_empty "$out" || return
-  assert_contains "$err" "usage:" || return
+  assert_eq 'knockout.sh: --version must be used alone (see knockout.sh --help)' "$(<"$err")" "one-line usage error" || return
 
-  run_ko "$out" "$err" --version -k
-  assert_eq "1" "$KO_RC" "--version with other options should be rejected" || return
+  run_ko "$out" "$err" -V -k
+  assert_eq "2" "$KO_RC" "-V with other options should be rejected" || return
   assert_file_empty "$out" || return
-  assert_contains "$err" "usage:" || return
+  assert_contains "$err" "-V must be used alone" || return
 
   mkdir -p "$checkout/bin"
   cp -- "$KO_UNDER_TEST" "$checkout/bin/knockout.sh"
@@ -383,7 +385,7 @@ SCRIPT
   run_unit "$out" "$err" "$t"
   assert_eq "0" "$KO_RC" "successful executable should exit 0" || return
   assert_file_empty "$err" || return
-  assert_contains "$out" "[T 1/1] $t" || return
+  assert_contains "$out" "1/1 $t" || return
   assert_contains "$out" "-- executable test passed" || return
 }
 
@@ -417,7 +419,7 @@ t_unit_rejects_non_executable_non_sh() {
   printf 'echo no\n' >"$t"
 
   run_unit "$out" "$err" "$t"
-  assert_eq "1" "$KO_RC" "non-runnable file should exit 1" || return
+  assert_eq "2" "$KO_RC" "non-runnable file should exit 2" || return
   assert_file_empty "$out" || return
   assert_contains "$err" "ERROR" || return
   assert_contains "$err" "die: file not executable and not .sh: $t" || return
@@ -471,7 +473,7 @@ SCRIPT
   assert_eq "1" "$KO_RC" "suite with failing test should exit 1" || return
   assert_contains "$out" "$fail" || return
   assert_contains "$out" "$pass" || return
-  assert_line_count_regex "$out" '^\[T [0-9]+/2\]' "2" || return
+  assert_line_count_regex "$out" '^[0-9]+/2 ' "2" || return
   assert_contains "$err" "status: 7" || return
   assert_contains "$err" "bad stdout" || return
 }
@@ -523,7 +525,7 @@ SCRIPT
 
   run_ko "$out" "$err" --verbose -k --tap-report "$d/r.tap" --junit-report "$d/r.xml" run "$d/tests"
   assert_eq "0" "$KO_RC" "--verbose -k --tap-report --junit-report run PATH should pass" || return
-  assert_contains "$out" "[T 1/1] $t" || return
+  assert_contains "$out" "1/1 $t" || return
   assert_contains "$out" "1 tests: 1 passed, 0 failed, 0 skipped, 0 not run, 0 suite errors  " || return
   assert_contains "$d/r.tap" "ok 1 - $t" || return
   assert_contains "$d/r.xml" "<testcase classname=\"$t\"" || return
@@ -545,7 +547,22 @@ SCRIPT
   run_ko "$out" "$err" run -v "$d/tests"
   assert_eq "0" "$KO_RC" "run -v PATH should pass" || return
   assert_contains "$out" "visible stdout" || return
+  assert_contains "$out" "1/1 $t  " || { fail_msg "-v should imply single test progress"; return 1; }
   assert_file_empty "$err" || return
+
+  local flag
+  for flag in -s --single-test-progress; do
+    run_ko "$out" "$err" run "$flag" "$d/tests"
+    assert_eq "0" "$KO_RC" "run $flag PATH should pass" || return
+    assert_contains "$out" "1/1 $t  " || return
+    assert_contains "$out" "-- kept artifacts" || return
+    assert_not_contains "$out" "visible stdout" || return
+  done
+
+  run_ko "$out" "$err" run "$d/tests"
+  assert_eq "0" "$KO_RC" "run PATH should pass" || return
+  assert_eq "$t  .  Ns" "$(sed -E 's/  [0-9]+\.[0-9]{3}s$/  Ns/' "$out" | head -n 1)" "compact line by default" || return
+  assert_not_contains "$out" "1/1 $t" || return
 }
 
 t_unit_testsuite_runs_generated_cases() {
@@ -588,8 +605,8 @@ SCRIPT
   run_unit "$out" "$err" "$suite"
   assert_eq "0" "$KO_RC" "generated suite should pass" || return
   assert_file_empty "$err" || return
-  assert_contains "$out" "[L 1/1] $suite" || return
-  assert_contains "$out" "[S 1/2] $suite::alpha" || return
+  assert_not_contains "$out" "1/1 $suite  " || return
+  assert_contains "$out" "1/2 $suite::alpha" || return
   assert_contains "$out" "-- alpha generated case" || return
   assert_contains "$out" "::tabbed" || return
   assert_contains "$out" "-- tab generated case" || return
@@ -629,8 +646,8 @@ SCRIPT
   run_unit "$out" "$err" "$suite"
   assert_eq "0" "$KO_RC" "description lines in suite output should be ignored" || return
   assert_file_empty "$err" || return
-  assert_contains "$out" "[S 1/1] $suite::alpha" || return
-  assert_not_contains "$out" "[S 2/2]" || return
+  assert_contains "$out" "1/1 $suite::alpha" || return
+  assert_not_contains "$out" "2/2" || return
 }
 
 t_int_fn_suite_prints_handler() {
@@ -671,10 +688,10 @@ SCRIPT
   make_executable "$suite"
 
   # Minimal PATH without any installed knockout: runner must provide itself.
-  PATH="/usr/bin:/bin" run_ko "$out" "$err" run "$dir/tests"
+  PATH="/usr/bin:/bin" run_ko "$out" "$err" -s run "$dir/tests"
   assert_eq "0" "$KO_RC" "suite sourcing fn-suite should pass" || return
   assert_file_empty "$err" || return
-  assert_contains "$out" "[S 4/4]" || return
+  assert_contains "$out" "4/4" || return
   assert_contains "$out" "-- third" || return
   assert_contains "$out" "::dir  " || return
   assert_contains "$out" "-- dir=$dir/tests" || return
@@ -697,11 +714,11 @@ SCRIPT
   run_unit "$out" "$err" "$dir/a.sh" "$dir/b.suite.sh" "$dir/c.sh"
   assert_eq "0" "$KO_RC" "mixed run should pass" || return
   assert_file_empty "$err" || return
-  assert_contains "$out" "[L 1/1] $dir/b.suite.sh" || return
-  assert_contains "$out" "[T 1/4] $dir/a.sh" || return
-  assert_contains "$out" "[S 2/4] $dir/b.suite.sh::one" || return
-  assert_contains "$out" "[S 3/4] $dir/b.suite.sh::two" || return
-  assert_contains "$out" "[T 4/4] $dir/c.sh" || return
+  assert_not_contains "$out" "1/1 $dir/b.suite.sh  " || return
+  assert_contains "$out" "1/4 $dir/a.sh" || return
+  assert_contains "$out" "2/4 $dir/b.suite.sh::one" || return
+  assert_contains "$out" "3/4 $dir/b.suite.sh::two" || return
+  assert_contains "$out" "4/4 $dir/c.sh" || return
 }
 
 t_unit_unnamed_suite_output_fails_with_hint() {
@@ -716,7 +733,7 @@ t_unit_unnamed_suite_output_fails_with_hint() {
   run_unit "$out" "$err" "$t"
   assert_eq "1" "$KO_RC" "testsuite output from non-suite name should fail" || return
   assert_contains "$err" "hint: testsuite output from a file not named as testsuite" || return
-  assert_not_contains "$out" "[S " || return
+  assert_not_contains "$out" "::" || return
 }
 
 t_unit_broken_listing_fails_and_continues() {
@@ -735,8 +752,8 @@ t_unit_broken_listing_fails_and_continues() {
   assert_contains "$err" "test: $dir/nomarker.suite.sh" || return
   assert_contains "$err" "test: $dir/noisy.suite.sh" || return
   assert_contains "$err" "hint: testsuite listing must exit 88" || return
-  assert_contains "$out" "[T 1/1] $dir/plain.sh" || return
-  assert_not_contains "$out" "[S " || return
+  assert_contains "$out" "1/1 $dir/plain.sh" || return
+  assert_not_contains "$out" "::" || return
 }
 
 t_int_project_mode_discovers_test_dirs() {
@@ -754,12 +771,12 @@ t_int_project_mode_discovers_test_dirs() {
 
   here="$PWD"
   cd "$d/proj"
-  run_ko "$out" "$err" discover
+  run_ko "$out" "$err" -s discover
   cd "$here"
   assert_eq "0" "$KO_RC" "project mode should pass" || return
   assert_file_empty "$err" || return
-  assert_contains "$out" "[T 1/2] knockout-tests/a.sh" || return
-  assert_contains "$out" "[T 2/2] sub/b.sh" || return
+  assert_contains "$out" "1/2 knockout-tests/a.sh" || return
+  assert_contains "$out" "2/2 sub/b.sh" || return
   assert_not_contains "$out" ".knockout-tests" || return
 }
 
@@ -776,7 +793,7 @@ t_unit_marker_file_is_not_a_test() {
   run_unit "$out" "$err" "$d/t"
   assert_eq "0" "$KO_RC" "explicit dir with marker should pass" || return
   assert_file_empty "$err" || return
-  assert_contains "$out" "[T 1/1] $d/t/ok.sh" || return
+  assert_contains "$out" "1/1 $d/t/ok.sh" || return
 }
 
 write_fn_suite() {
@@ -821,7 +838,14 @@ BODY
   assert_eq "1" "$KO_RC" "suite with failures should fail" || return
   assert_eq "$(normalize_run "$d/f.out")" "$(normalize_run "$d/t.out")" "turbo stdout should match forked" || return
   assert_eq "$(normalize_run "$d/f.err")" "$(normalize_run "$d/t.err")" "turbo error report should match forked" || return
-  assert_contains "$d/t.out" "[S 3/4] $d/s.turbo.suite.sh::spaces (a\\ b c)" || return
+  assert_contains "$d/t.out" "3/4 $d/s.turbo.suite.sh::spaces (a\\ b c)" || return
+  KO_COMPACT=1 run_unit "$d/fc.out" "$d/fc.err" "$d/s.suite.sh"
+  KO_COMPACT=1 run_unit "$d/tc.out" "$d/tc.err" "$d/s.turbo.suite.sh"
+  assert_eq "$(normalize_run "$d/fc.out")" "$(normalize_run "$d/tc.out")" "compact turbo stdout should match forked" || return
+  assert_eq "$(normalize_run "$d/fc.err")" "$(normalize_run "$d/tc.err")" "compact turbo error report should match forked" || return
+  assert_contains "$d/t.err" "rerun: bash $d/s.turbo.suite.sh fail" || return
+  assert_contains "$d/f.err" "rerun: bash $d/s.suite.sh status" || return
+  assert_not_contains "$d/f.err" "rerun: bash $d/s.suite.sh pass" || return
 }
 
 t_unit_turbo_isolates_cases() {
@@ -838,11 +862,48 @@ BODY
 
   run_unit "$d/out" "$d/err" "$d/i.turbo.suite.sh"
   assert_eq "1" "$KO_RC" "exit 3 in one case should fail the run" || return
-  assert_contains "$d/out" "[S 4/4] $d/i.turbo.suite.sh::d_after" || return
+  assert_contains "$d/out" "4/4 $d/i.turbo.suite.sh::d_after" || return
   assert_contains "$d/err" "test: $d/i.turbo.suite.sh::c_exit" || return
   assert_not_contains "$d/err" "b_check" || return
   # Sourced once for the listing (phase L) and once by the turbo worker.
   assert_eq "2" "$(wc -l <"$d/count")" "top-level code should run once per worker, not per case" || return
+}
+
+t_unit_compact_progress() {
+  echo "# compact progress: one line per file with a mark per test, error reports after the line, no listing lines"
+  local d
+  case_dir compact; d="$CASE_DIR"
+  printf 'exit 0\n' >"$d/a.sh"
+  write_fn_suite "$d/b.suite.sh" <<'BODY'
+t_1ok() { :; }
+t_2bad() { echo boom >&2; }
+t_3skip() { exit 77; }
+BODY
+  printf 'echo "#!testsuite"\n' >"$d/c.suite.sh"
+  write_fn_suite "$d/d.turbo.suite.sh" <<'BODY'
+t_one() { :; }
+t_two() { :; }
+[[ "$#" -eq 0 && "${BASH_SOURCE[0]}" == "$0" ]] || { echo "setup broke" >&2; false; }
+BODY
+
+  KO_COMPACT=1 run_unit "$d/out" "$d/err" "$d/a.sh" "$d/b.suite.sh" "$d/c.suite.sh" "$d/d.turbo.suite.sh"
+  assert_eq "1" "$KO_RC" "failures should fail the run" || return
+  assert_eq "$d/a.sh  .  Ns
+$d/b.suite.sh  .Fs  Ns
+$d/c.suite.sh  E  Ns
+$d/d.turbo.suite.sh  E--  Ns" "$(sed -E 's/  [0-9]+\.[0-9]{3}s$/  Ns/' "$d/out" | head -n 4)" "one line per file with marks" || return
+  assert_contains "$d/err" "test: $d/b.suite.sh::2bad" || return
+
+  # Combined stream: the error report comes after the completed file line.
+  mkdir -p "$d/kt"
+  (
+    set -euo pipefail
+    SINGLE_TEST_PROGRESS=0
+    init_run "$d/kt"
+    run_paths "$d/b.suite.sh"
+  ) >"$d/all" 2>&1 </dev/null || true
+  assert_eq "$d/b.suite.sh  .Fs  Ns|ERROR" \
+    "$(sed -E 's/  [0-9]+\.[0-9]{3}s$/  Ns/' "$d/all" | head -n 2 | paste -sd'|')" "error report after the file line" || return
 }
 
 t_unit_turbo_source_failure() {
@@ -861,7 +922,7 @@ BODY
   assert_contains "$d/err" "hint: turbo suite failed while being sourced; its 2 tests were not run" || return
   assert_contains "$d/err" "setup broke" || return
   assert_not_contains "$d/out" "::one" || return
-  assert_contains "$d/out" "[T 3/3] $d/after.sh" || return
+  assert_contains "$d/out" "3/3 $d/after.sh" || return
 }
 
 # Prints a bash worker loop for fixture suites: with KNOCKOUT_WORKER=1 it runs
@@ -906,7 +967,8 @@ BODY
   assert_eq "$forked_status" "$KO_RC" "worker exit status should match forked" || return
   assert_eq "$(normalize_run "$d/f.out")" "$(normalize_run "$d/w.out")" "worker stdout should match forked" || return
   assert_eq "$(normalize_run "$d/f.err")" "$(normalize_run "$d/w.err")" "worker error report should match forked" || return
-  assert_contains "$d/w.out" "[S 3/4] $d/s.worker.suite.sh::spaces (a\\ b c)  0.001s  -- spaces" || return
+  assert_contains "$d/w.out" "3/4 $d/s.worker.suite.sh::spaces (a\\ b c)  0.001s  -- spaces" || return
+  assert_contains "$d/w.err" "rerun: bash $d/s.worker.suite.sh status" || return
 }
 
 t_unit_worker_gets_cases_on_stdin() {
@@ -939,7 +1001,7 @@ BODY
   assert_eq "/" "$(cut -f2 "$d/seen" | head -1 | cut -c1)" "prefix should be absolute" || return
   assert_eq "one" "$(cut -f3- "$d/seen" | head -1)" "line should be passed verbatim" || return
   assert_eq $'two\tx y' "$(cut -f3- "$d/seen" | tail -1)" "TABs in the line should be kept" || return
-  assert_contains "$d/out" "[S 3/3] $d/w.worker.suite.sh::two (x\\ y)  0.001s" || return
+  assert_contains "$d/out" "3/3 $d/w.worker.suite.sh::two (x\\ y)  0.001s" || return
 }
 
 t_unit_worker_setup_failure() {
@@ -959,7 +1021,7 @@ BODY
   assert_contains "$d/err" "status: 4" || return
   assert_contains "$d/err" "setup broke" || return
   assert_not_contains "$d/out" "::one" || return
-  assert_contains "$d/out" "[T 3/3] $d/after.sh" || return
+  assert_contains "$d/out" "3/3 $d/after.sh" || return
 }
 
 t_unit_worker_aborts_early() {
@@ -976,8 +1038,8 @@ BODY
 
   run_unit "$d/out" "$d/err" "$d/w.worker.suite.sh"
   assert_eq "1" "$KO_RC" "aborted worker should fail the run" || return
-  assert_contains "$d/out" "[S 1/4] $d/w.worker.suite.sh::after" || return
-  assert_contains "$d/out" "[S 3/4] $d/w.worker.suite.sh::three" || return
+  assert_contains "$d/out" "1/4 $d/w.worker.suite.sh::after" || return
+  assert_contains "$d/out" "3/4 $d/w.worker.suite.sh::three" || return
   assert_contains "$d/err" "hint: worker suite must report every test, write no stderr and exit 0" || return
   assert_contains "$d/err" "test: $d/w.worker.suite.sh::two" || return
   assert_contains "$d/err" "hint: worker aborted before this test ran" || return
@@ -995,7 +1057,7 @@ BODY
 
   run_unit "$d/out" "$d/err" "$d/w.worker.suite.sh"
   assert_eq "1" "$KO_RC" "worker stderr should fail the run" || return
-  assert_contains "$d/out" "[S 1/1] $d/w.worker.suite.sh::one" || return
+  assert_contains "$d/out" "1/1 $d/w.worker.suite.sh::one" || return
   assert_contains "$d/err" "test: $d/w.worker.suite.sh" || return
   assert_contains "$d/err" "worker noise" || return
 }
@@ -1075,9 +1137,9 @@ PYTEST
   run_unit "$d/out" "$d/err" "$d/proj/knockout-tests"
   s="$d/proj/knockout-tests/u.worker.suite.sh::tests.test_mod.ModTest"
   assert_eq "1" "$KO_RC" "failing unittest should fail the run" || return
-  assert_contains "$d/out" "[S 1/7] ${s}.test_a_pass" || return
+  assert_contains "$d/out" "1/7 ${s}.test_a_pass" || return
   assert_contains "$d/out" "-- twice doubles" || return
-  assert_contains "$d/out" "[S 3/7] ${s}.test_c_skip  " || return
+  assert_contains "$d/out" "3/7 ${s}.test_c_skip  " || return
   assert_line_count_regex "$d/out" '::tests\.test_mod\.ModTest\.test_c_skip  [0-9.]+s  SKIP$' 1 || return
   assert_contains "$d/err" "test: ${s}.test_b_fail" || return
   assert_contains "$d/err" "AssertionError: 4 != 5" || return
@@ -1165,6 +1227,7 @@ run_unit_reports() {
     PATH="$(dirname "$KO_UNDER_TEST"):$PATH"
     TAP_FILE="$CASE_DIR/r.tap"
     JUNIT_FILE="$CASE_DIR/r.xml"
+    SINGLE_TEST_PROGRESS=1
     init_run "$kt"
     run_paths "$@"
     finish_run
@@ -1200,6 +1263,26 @@ t_unit_summary_line() {
   assert_line_count_regex "$d/out" \
     '^6 tests: 2 passed, 1 failed, 1 skipped, 2 not run, 1 suite errors  [0-9]+\.[0-9]{3}s$' 1 || return
   assert_eq "6 tests:" "$(tail -n 1 "$d/out" | cut -d' ' -f1-2)" "summary should be the last stdout line" || return
+  assert_contains "$d/err" "rerun: bash $d/t/b-fail.sh" || return
+  assert_line_count_regex "$d/err" '^rerun: ' 1 || return
+}
+
+t_unit_rerun_command() {
+  echo "# rerun command: ./ for a bare name, bash for non-executable files, %q quoted arguments"
+  local d got here
+  case_dir rerun; d="$CASE_DIR"
+  printf 'exit 0\n' >"$d/x.suite"
+  make_executable "$d/x.suite"
+  printf 'exit 0\n' >"$d/y.sh"
+  here="$PWD"
+  cd "$d"
+  rerun_command x.suite got add "a b" 2
+  assert_eq './x.suite add a\ b 2' "$got" "bare executable name" || { cd "$here"; return 1; }
+  rerun_command y.sh got
+  assert_eq 'bash ./y.sh' "$got" "bare non-executable .sh" || { cd "$here"; return 1; }
+  cd "$here"
+  rerun_command "$d/x.suite" got "it's"
+  assert_eq "$d/x.suite it\\'s" "$got" "path with /, quoted argument" || return
 }
 
 t_unit_tap_report() {
@@ -1241,16 +1324,19 @@ t_unit_junit_report() {
 }
 
 t_unit_report_options() {
-  echo "# --tap-report/--junit-report take a file; -d, -j, -t are not options; a missing value is an error"
+  echo "# --tap-report/--junit-report take a file (also --opt=file); --keep-tmp; -d, -j, -t are not options; a missing value is an error"
   local got rc args
   got="$(parse_options --tap-report r.tap -k --junit-report r.xml run t 2>&1
     printf '%s|%s|%s|%s' "$TAP_FILE" "$JUNIT_FILE" "$KEEP_TMP" "$OPT_SHIFT")"
   assert_eq "r.tap|r.xml|1|5" "$got" "report files, -k and consumed argument count" || return
-  for args in "-d x" "-j x" "-t x" "--junit-report" "--tap-report -k" "--junit-report= x" "-k--junit-report x"; do
+  got="$(parse_options --tap-report=a.tap --keep-tmp --junit-report=b.xml -v x 2>&1
+    printf '%s|%s|%s|%s|%s' "$TAP_FILE" "$JUNIT_FILE" "$KEEP_TMP" "$V_PASS" "$OPT_SHIFT")"
+  assert_eq "a.tap|b.xml|1|1|4" "$got" "--option=value, --keep-tmp and -v" || return
+  for args in "-d x" "-j x" "-t x" "--junit-report" "--tap-report -k" "--junit-report= x" "--tap-report=" "-k--junit-report x" "--keep" "-h" "--help" "-V"; do
     rc=0
     # shellcheck disable=SC2086
     ( parse_options $args ) >/dev/null 2>&1 || rc=$?
-    assert_eq "1" "$rc" "parse_options $args should print usage and exit 1" || return
+    assert_eq "2" "$rc" "parse_options $args should be a usage error (exit 2)" || return
   done
 }
 
@@ -1342,7 +1428,7 @@ BODY
 
   run_unit_reports "$d/out" "$d/err" "$d/w.worker.suite.sh"
   assert_eq "0" "$KO_RC" "worker run should pass" || return
-  assert_contains "$d/out" "[S 4/4]" || return
+  assert_contains "$d/out" "4/4" || return
   assert_eq $'one\ntwo\nthree\nfour' "$(cut -f3- "$d/seen")" "worker should get test lines only" || return
   assert_line_count_regex "$d/r.xml" 'name="one" time="[0-9.]+" file="listed\.txt" line="7">' 1 || return
   assert_line_count_regex "$d/r.xml" 'name="two" time="[0-9.]+" file="own file\.txt" line="42">' 1 || return
@@ -1364,11 +1450,11 @@ BODY
   run_unit "$d/out" "$d/err" "$d/a.suite.sh" "$d/a.turbo.suite.sh"
   assert_eq "0" "$KO_RC" "suite cases should read empty stdin" || return
   assert_file_empty "$d/err" || return
-  assert_contains "$d/out" "[S 4/4]" || return
+  assert_contains "$d/out" "4/4" || return
 }
 
 t_int_commands() {
-  echo "# knockout.sh equals knockout.sh run; a file argument is an unknown command; run takes paths; discover is explicit; python3-unittest usage"
+  echo "# knockout.sh equals knockout.sh run; a file argument is an unknown command; run takes paths; options go before paths; --help; discover is explicit; python3-unittest usage"
   local d here
   case_dir commands; d="$CASE_DIR"
   mkdir -p "$d/proj/knockout-tests"
@@ -1384,26 +1470,43 @@ t_int_commands() {
   local file_rc="$KO_RC"
   run_ko "$d/missing.out" "$d/missing.err" run nope
   local missing_rc="$KO_RC"
-  run_ko "$d/onefile.out" "$d/onefile.err" run knockout-tests/a.sh
+  run_ko "$d/onefile.out" "$d/onefile.err" run -s knockout-tests/a.sh
   local onefile_rc="$KO_RC"
   run_ko "$d/discpath.out" "$d/discpath.err" discover knockout-tests
   local discpath_rc="$KO_RC"
+  run_ko "$d/after.out" "$d/after.err" run knockout-tests -v
+  local after_rc="$KO_RC"
+  run_ko "$d/help.out" "$d/help.err" --help
+  local help_rc="$KO_RC"
   run_ko "$d/py1.out" "$d/py1.err" python3-unittest
   local py1_rc="$KO_RC"
   run_ko "$d/py2.out" "$d/py2.err" python3-unittest discover -x y
   local py2_rc="$KO_RC"
   cd "$here"
+  mkdir -p "$d/empty"
+  cd "$d/empty"
+  run_ko "$d/nodirs.out" "$d/nodirs.err" discover
+  local nodirs_rc="$KO_RC"
+  cd "$here"
 
   assert_eq "0 0" "$bare_rc $run_rc" "knockout.sh and knockout.sh run should pass" || return
   assert_eq "$(normalize_run "$d/bare.out")" "$(normalize_run "$d/run.out")" "knockout.sh and knockout.sh run should match" || return
-  assert_eq "1" "$file_rc" "file argument should fail" || return
-  assert_contains "$d/file.err" "unknown command: knockout-tests/a.sh" || return
-  assert_contains "$d/file.err" "usage: ${KO_UNDER_TEST##*/} [run] [OPTIONS] [PATH...]" || return
-  assert_eq "1" "$missing_rc" "missing run path should fail" || return
+  assert_eq "2" "$file_rc" "file argument should be a usage error" || return
+  assert_eq 'knockout.sh: unknown command: knockout-tests/a.sh; did you mean: knockout.sh run knockout-tests/a.sh (see knockout.sh --help)' \
+    "$(<"$d/file.err")" "one line with a suggestion, no usage" || return
+  assert_eq "2" "$after_rc" "option after a path should be a usage error" || return
+  assert_eq 'knockout.sh: options go before paths: -v (see knockout.sh --help)' "$(<"$d/after.err")" "options after paths" || return
+  assert_eq "0" "$help_rc" "--help should succeed" || return
+  assert_contains "$d/help.out" "usage: ${KO_UNDER_TEST##*/} [run] [OPTIONS] [PATH...]" || return
+  assert_file_empty "$d/help.err" || return
+  assert_eq "2" "$missing_rc" "missing run path should exit 2" || return
   assert_contains "$d/missing.err" "die: path not found: nope" || return
   assert_eq "0" "$onefile_rc" "run with a test file should pass" || return
-  assert_contains "$d/onefile.out" "[T 1/1] knockout-tests/a.sh" || return
-  assert_eq "1" "$discpath_rc" "discover with a path should fail" || return
+  assert_contains "$d/onefile.out" "1/1 knockout-tests/a.sh" || return
+  assert_eq "2" "$discpath_rc" "discover with a path should be a usage error" || return
+  assert_eq "2" "$nodirs_rc" "discover without test dirs should be a usage error" || return
+  assert_eq "knockout.sh: no test dirs found (knockout-tests/ or .knockout-tests) below $d/empty (see knockout.sh --help)" \
+    "$(<"$d/nodirs.err")" "one line, no usage" || return
   assert_contains "$d/discpath.err" "discover takes no path: knockout-tests" || return
   assert_eq "1 1" "$py1_rc $py2_rc" "python3-unittest without discover or with unknown option should fail" || return
   assert_contains "$d/py1.err" "usage: knockout.sh python3-unittest discover" || return
@@ -1466,8 +1569,10 @@ t_unit_description_and_progress() {
   assert_eq "" "$desc" || return
   extract_description_from_stdout "$d/nonl" desc
   assert_eq "no newline" "$desc" || return
-  assert_eq "[S 2/10] f::x  0.012s  -- hi" "$(print_progress S 2 10 f::x 0.012 hi)" || return
-  assert_eq "[T 1/1] f  0.000s" "$(print_progress T 1 1 f 0.000 "")" || return
+  assert_eq "2/10 f::x  0.012s  -- hi" "$(SINGLE_TEST_PROGRESS=1; print_progress S 2 10 f::x 0.012 hi)" || return
+  assert_eq "1/1 f  0.000s  SKIP" "$(SINGLE_TEST_PROGRESS=1; print_progress T 1 1 f 0.000 "" SKIP)" || return
+  assert_eq "" "$(SINGLE_TEST_PROGRESS=1; print_progress L 1 1 f 0.000 "")" "phase L prints no progress" || return
+  assert_eq "" "$(SINGLE_TEST_PROGRESS=0; print_progress S 1 1 f 0.000 "")" "compact mode prints no per-test line" || return
 }
 
 t_unit_testsuite_output_helpers() {
@@ -1575,7 +1680,7 @@ BODY
   assert_eq "0" "$KO_RC" "slow tests should pass" || return
   for t in "$d/slow.sh" "$d/slow.turbo.suite.sh::nap"; do
     local secs
-    secs="$(sed -nE "s#^\[[TS] [0-9]+/[0-9]+\] ${t//./\\.}  ([0-9]+\.[0-9]{3})s.*#\1#p" "$d/out")"
+    secs="$(sed -nE "s#^[0-9]+/[0-9]+ ${t//./\\.}  ([0-9]+\.[0-9]{3})s.*#\1#p" "$d/out")"
     [[ -n "$secs" ]] || { fail_msg "no progress line for $t"; sed 's/^/      | /' "$d/out" >&2; return 1; }
     # 0.100 <= secs < 0.300, compared in ms
     local ms=$(( 10#${secs/./} ))

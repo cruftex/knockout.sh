@@ -21,3 +21,6 @@
 - [ ] Parallel runs: `-j N` / `--jobs N` is reserved for the number of parallel jobs (as in make, bats,
   ShellSpec). Measure first (see "Parallel runs" in docs/gap-analysis.md); it changes the ordered
   progress output.
+- [ ] `discover` leaks `find` errors for unreadable directories: `discover_test_dirs` in
+  `bin/knockout.sh` lets `find` write `Permission denied` to stderr (seen when run in `/tmp`).
+  Decide: skip unreadable dirs silently, or report them as one clear line; add a test.

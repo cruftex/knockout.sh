@@ -128,16 +128,18 @@ out="$(echo hello)"          # replace with the command under test
 
 ```
 $ knockout.sh run test        # or: knockout.sh discover
-[T 1/1] test/greeting-test.sh  0.003s  -- greeting says hello
+test/greeting-test.sh  .  0.003s
+1 tests: 1 passed, 0 failed, 0 skipped, 0 not run, 0 suite errors  0.004s
 ```
 
 If the check fails, the test reports why on stderr and exits non-zero:
 
 ```
-[T 1/1] test/greeting-test.sh  0.003s  -- greeting says hello
+test/greeting-test.sh  F  0.003s
 ERROR
 test: test/greeting-test.sh
 status: 1
+rerun: bash test/greeting-test.sh
 --- stdout ---
 # greeting says hello
 --- stderr ---
@@ -172,8 +174,9 @@ To run many cases in one process in any language, use a
 knockout.sh                    # = knockout.sh run: run the test dir in the cwd
 knockout.sh [run] [OPTIONS] [PATH...]   # run test dirs and test files
 knockout.sh discover [OPTIONS]          # run all test dirs below the cwd
-# OPTIONS: [-v|--verbose] [-k] [--tap-report <file>] [--junit-report <file>]
+# OPTIONS: [-v|--verbose] [-s|--single-test-progress] [-k|--keep-tmp] [--tap-report <file>] [--junit-report <file>]
 knockout.sh --version          # print the version (also -V)
+knockout.sh --help             # print the usage (also -h)
 knockout.sh fn-suite           # print the bash t_* suite handler
 knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python unittest worker suite
 ```
@@ -196,13 +199,20 @@ knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python u
   directories are skipped.
 - Executable files run directly. Non-executable `*.sh` files run via `bash`.
   Anything else is a fatal error.
-- `-v`/`--verbose` passes test stdout and stderr through. `-k` keeps the `.out`/`.err`/`.status`
-  files of each test for inspection.
+- `-s`/`--single-test-progress` prints one progress line per test (with its time
+  and description) instead of one line per file.
+- `-v`/`--verbose` passes test stdout and stderr through (and implies `-s`). `-k`/`--keep-tmp` keeps the
+  `.out`/`.err`/`.status` files of each test for inspection.
+- A failed test's error report includes a `rerun:` line, the shell command that
+  runs just that test (e.g. `rerun: bash test/x.suite.sh add a\ b 2`).
+- Exit status: 0 when all tests passed or were skipped, 1 when a test failed or
+  did not run, 2 when knockout.sh could not run the tests (usage error, no test
+  directory, missing path). Usage errors are one line on stderr.
 - `--tap-report <file>` writes a TAP version 13 report, `--junit-report <file>` a JUnit XML report
   (for CI). JUnit includes stdout/stderr of failed and skipped tests, and `file`/`line`
   where known: the `t_*` definition for Bash suites, the failing line for
   `python3-unittest`. CI report actions such as `mikepenz/action-junit-report` turn
-  these into annotations on GitHub.
+  these into annotations on GitHub. Both also accept `--tap-report=<file>`.
 
 In a Git checkout, `--version` reports the version tag at `HEAD`, or a snapshot
 such as `0.2.0-20261117.091341-5b636a8a4933fc0cbc21b3e9a4c4e8cef913693f`.
@@ -216,14 +226,23 @@ Child processes inherit `KNOCKOUT_VERSION` with the embedded value, which is
 `GIT` in a checkout and the stamped version in an installed copy. Bash callers
 that source the script can call `knockout_version` to resolve it on demand.
 
-Progress output:
+Progress output, by default one line per file with a mark per test (`.` passed,
+`F` failed, `s` skipped, `-` not run, `E` suite error), then the file's time.
+Error reports of a file follow its line:
 
 ```
-[L 1/1] examples/example.suite.sh  0.015s
-[T 1/4] test/knockout-test.sh  0.833s
-[S 2/4] examples/example.suite.sh::another  0.010s  -- another example test
-[S 3/4] examples/example.suite.sh::later  0.009s  SKIP  -- not ready yet
-4 tests: 3 passed, 0 failed, 1 skipped, 0 not run, 0 suite errors  0.921s
+test/knockout-test.sh  .  0.833s
+examples/example.suite.sh  .s  0.019s
+2 tests: 1 passed, 0 failed, 1 skipped, 0 not run, 0 suite errors  0.921s
+```
+
+With `-s`/`--single-test-progress`, one line per test:
+
+```
+1/3 test/knockout-test.sh  0.833s
+2/3 examples/example.suite.sh::another  0.010s  -- another example test
+3/3 examples/example.suite.sh::later  0.009s  SKIP  -- not ready yet
+3 tests: 2 passed, 0 failed, 1 skipped, 0 not run, 0 suite errors  0.921s
 ```
 
 The last line is the summary. *Not run* counts tests of a suite that failed as
@@ -360,10 +379,10 @@ cd "$(dirname "$0")/.." && exec knockout.sh python3-unittest discover -s tests -
 
 It changes to the project root and runs the same discovery as
 `python3 -m unittest discover -s tests -t .` there. `knockout.sh` then runs each test as
-its own case:
+its own case (shown with `-s`):
 
 ```
-[S 1/3] examples/python/knockout-tests/unittest.worker.suite.sh::tests.test_calc.CalcTest.test_add  0.004s  -- adds two numbers
+1/3 examples/python/knockout-tests/unittest.worker.suite.sh::tests.test_calc.CalcTest.test_add  0.004s  -- adds two numbers
 ```
 
 > **stderr does not fail a Python test.** Unlike knockout.sh's own rule (any
