@@ -4,14 +4,18 @@ set -euo pipefail
 build_usage() {
   cat <<'HELP'
 Usage:
-  scripts/build.sh vX.Y.Z    Test the clean main checkout and build the release
-                               artifacts into output/.
+  scripts/build.sh             Test the clean main checkout and build it into output/, stamped
+                                 with the Git-derived version (what bin/knockout.sh --version prints).
+  scripts/build.sh --next      Build the next release: the release tag at HEAD, otherwise the
+                                 next minor version after the highest reachable release tag.
+  scripts/build.sh vX.Y.Z      Build release vX.Y.Z.
 
 Artifacts:
-  output/knockout.sh-vX.Y.Z.tar.gz   the release tarball, runner stamped with X.Y.Z
-  output/release.info                TAG COMMIT SHA256 of the tarball
+  output/knockout.sh           the runner, stamped with the version
+  output/knockout.sh.sha256    its checksum: (cd output && sha256sum -c knockout.sh.sha256)
+  output/release.info          VERSION COMMIT
 
-A new build replaces output/. Publish it with scripts/release.sh vX.Y.Z.
+A new build replaces output/. Publish a release with scripts/release.sh vX.Y.Z (or --next).
 HELP
 }
 
@@ -34,6 +38,23 @@ clean_main_commit() {
   git rev-parse HEAD
 }
 
+# The version bin/knockout.sh derives from Git. Runs in the repository root.
+git_version() {
+  local version
+  version="$(bin/knockout.sh --version)" || die 'Could not read the Git version.'
+  [[ $version != GIT ]] || die 'Could not derive the version from Git.'
+  printf '%s\n' "$version"
+}
+
+# The release tag at HEAD, otherwise the tag of the next minor version.
+next_tag() {
+  local version tag
+  version="$(git_version)"
+  tag="v${version%%-*}"
+  require_tag "$tag"
+  printf '%s\n' "$tag"
+}
+
 check_release() {
   local commit="$1" current
   printf 'Testing %s\n' "$commit"
@@ -42,53 +63,54 @@ check_release() {
   [[ $current == "$commit" ]] || die 'HEAD changed during the release checks.'
 }
 
-build_package() (
-  local tag="$1" commit="$2" destination="$3"
-  local package="knockout.sh-$tag" staging runner version archive checksum
-  staging="$(mktemp -d)"
-  trap 'rm -rf -- "$staging"' EXIT
+build_package() {
+  local version="$1" commit="$2" destination="$3" runner packaged
+  runner="$destination/knockout.sh"
+  git show "$commit:bin/knockout.sh" >"$runner" || die 'Could not read bin/knockout.sh.'
+  sed -i "s/^KNOCKOUT_VERSION='GIT'$/KNOCKOUT_VERSION='$version'/" "$runner"
+  chmod 755 "$runner"
+  packaged="$("$runner" --version)" || die 'Could not read the packaged version.'
+  [[ $packaged == "$version" ]] ||
+    die "Packaged version '$packaged' does not match '$version'."
 
-  git archive --prefix="$package/" "$commit" | tar -x -C "$staging"
-  runner="$staging/$package/bin/knockout.sh"
-  sed -i "s/^KNOCKOUT_VERSION='GIT'$/KNOCKOUT_VERSION='${tag#v}'/" "$runner"
-  version="$("$runner" --version)" || die 'Could not read the packaged version.'
-  [[ $version == "${tag#v}" ]] ||
-    die "Packaged version '$version' does not match release tag '$tag'."
-
-  archive="$destination/$package.tar.gz"
-  tar -czf "$archive" -C "$staging" "$package"
-  checksum="$(sha256sum <"$archive")"
-  printf '%s %s %s\n' "$tag" "$commit" "${checksum%% *}" >"$destination/release.info"
-)
+  (cd -- "$destination" && sha256sum knockout.sh >knockout.sh.sha256) ||
+    die 'Could not write the checksum.'
+  printf '%s %s\n' "$version" "$commit" >"$destination/release.info"
+}
 
 # Test, then build into a staging dir that replaces output/ only when complete.
 # Runs in the repository root.
 build_release() (
-  local tag="$1" commit staging
-  require_tag "$tag"
+  local version="$1" commit staging
   commit="$(clean_main_commit)"
   check_release "$commit"
   staging="$(mktemp -d output.tmp.XXXXXX)"
   trap 'rm -rf -- "$staging"' EXIT
-  build_package "$tag" "$commit" "$staging"
+  build_package "$version" "$commit" "$staging"
   rm -rf -- output
   mv -T -- "$staging" output
   trap - EXIT
-  printf '%s\n' "$PWD/output/knockout.sh-$tag.tar.gz"
+  printf '%s\n' "$PWD/output/knockout.sh"
 )
 
 build_main() (
-  case "${1:-help}" in
+  local version tag
+  [[ $# -le 1 ]] || die 'See scripts/build.sh --help.'
+  case "${1-}" in
     help|-h|--help)
-      [[ $# -le 1 ]] || die 'See scripts/build.sh --help.'
       build_usage
       return 0
       ;;
-    v*) [[ $# == 1 ]] || die 'See scripts/build.sh --help.' ;;
+    ''|--next|v*) ;;
     *) die 'See scripts/build.sh --help.' ;;
   esac
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." >/dev/null
-  build_release "$1"
+  case "${1-}" in
+    '') version="$(git_version)" ;;
+    --next) tag="$(next_tag)"; version="${tag#v}" ;;
+    *) require_tag "$1"; version="${1#v}" ;;
+  esac
+  build_release "$version"
 )
 
 # release.sh sources this file for the shared helpers; build only when executed.

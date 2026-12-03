@@ -68,9 +68,18 @@ pick one of the others.
 
 ## Install
 
-For a GitHub release, extract the attached `knockout.sh-vX.Y.Z.tar.gz` and run
-the installer from the extracted directory. It contains a runner with the
-release version embedded.
+A release is a single file, `knockout.sh`, with the release version embedded.
+Download it anywhere on your `PATH`:
+
+```bash
+curl -fsSL -o ~/.local/bin/knockout.sh \
+  https://github.com/cruftex/knockout.sh/releases/latest/download/knockout.sh
+chmod +x ~/.local/bin/knockout.sh
+```
+
+For a fixed version, use `…/releases/download/vX.Y.Z/knockout.sh`. Release
+assets, checksums and versions are described in [RELEASE.md](RELEASE.md). From a
+Git checkout, use the installer:
 
 ```bash
 scripts/install.sh                     # copies bin/knockout.sh to ~/.local/bin/knockout.sh
@@ -214,13 +223,8 @@ knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python u
   `python3-unittest`. CI report actions such as `mikepenz/action-junit-report` turn
   these into annotations on GitHub. Both also accept `--tap-report=<file>`.
 
-In a Git checkout, `--version` reports the version tag at `HEAD`, or a snapshot
-such as `0.2.0-20261117.091341-5b636a8a4933fc0cbc21b3e9a4c4e8cef913693f`.
-Snapshots use the next minor version after the highest reachable release tag,
-starting at `0.1.0`, plus the last commit's UTC timestamp and full SHA.
-Installing from Git captures that version in the installed copy. Unstamped
-copies without Git metadata, including the automatic GitHub source archives,
-report `GIT`.
+`--version` prints the release version, or in a Git checkout a snapshot version
+(see [RELEASE.md](RELEASE.md#versions)).
 
 Child processes inherit `KNOCKOUT_VERSION` with the embedded value, which is
 `GIT` in a checkout and the stamped version in an installed copy. Bash callers

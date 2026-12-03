@@ -232,8 +232,8 @@ t_int_version() {
 }
 
 t_int_release_workflow() {
-  echo "# build works offline into output/, release verifies it, builds if missing, and can retry a draft upload"
-  local d root repo archive out err commit
+  echo "# build stamps the Git version or --next, writes knockout.sh.sha256, release verifies it, builds if missing, and can retry a draft upload"
+  local d root repo archive out err commit version
   case_dir release; d="$CASE_DIR"
   root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)" || return
   repo="$d/repo"
@@ -280,23 +280,24 @@ printf 'gh %s\n' "$*" >>"$RELEASE_FIXTURE/log"
 case "$1 $2" in
   'auth status') ;;
   'api --hostname')
-    if [[ $* == *'--method DELETE'* ]]; then
-      [[ $* == *'/assets/123' ]]
-      touch "$RELEASE_FIXTURE/deleted"
-    elif [[ -f $RELEASE_FIXTURE/uploaded ]]; then
-      printf 'true\ttrue\t0\thttps://example.test/draft\n'
-    elif [[ -f $RELEASE_FIXTURE/starter ]]; then
-      printf 'true\tfalse\t123\thttps://example.test/draft\n'
+    if [[ -f $RELEASE_FIXTURE/uploaded ]]; then
+      printf 'true\ttrue\thttps://example.test/draft\n'
+    elif [[ -f $RELEASE_FIXTURE/created ]]; then
+      printf 'true\tfalse\thttps://example.test/draft\n'
     fi
     ;;
-  'release create') printf '%s\n' 'https://example.test/draft' ;;
+  'release create')
+    touch "$RELEASE_FIXTURE/created"
+    printf '%s\n' 'https://example.test/draft'
+    ;;
   'release upload')
-    cmp -- "${@: -1}" "$RELEASE_ARCHIVE"
-    if [[ ! -f $RELEASE_FIXTURE/starter ]]; then
-      touch "$RELEASE_FIXTURE/starter"
+    [[ $* == *' --clobber '* ]]
+    cmp -- "${@: -2:1}" "$RELEASE_ARCHIVE"
+    cmp -- "${@: -1}" "$RELEASE_ARCHIVE.sha256"
+    if [[ ! -f $RELEASE_FIXTURE/upload-failed ]]; then
+      touch "$RELEASE_FIXTURE/upload-failed"
       exit 1
     fi
-    test -f "$RELEASE_FIXTURE/deleted"
     touch "$RELEASE_FIXTURE/uploaded"
     ;;
   *) exit 98 ;;
@@ -313,29 +314,45 @@ GH
   if [[ -e $repo/output ]]; then
     fail_msg 'a failed build should leave no output/'; return 1
   fi
-  archive="$repo/output/knockout.sh-v0.1.0.tar.gz"
-  "$repo/scripts/build.sh" v0.1.0 >"$out" || return
+  archive="$repo/output/knockout.sh"
+  "$repo/scripts/build.sh" >"$out" || return
+  assert_contains "$out" "$archive" || return
+  version="$("$repo/bin/knockout.sh" --version)" || return
+  [[ $version == 0.1.0-*-"$commit" ]] ||
+    { fail_msg "unexpected Git version '$version'"; return 1; }
+  assert_eq "$version" "$("$archive" --version)" "default build stamps the Git version" || return
+  (cd "$repo/output" && sha256sum --quiet -c knockout.sh.sha256) ||
+    { fail_msg 'knockout.sh.sha256 should check with sha256sum -c'; return 1; }
+  "$repo/scripts/release.sh" verify >"$out" || return
+  assert_contains "$out" "Verified $version at $commit" || return
+
+  "$repo/scripts/build.sh" --next >"$out" || return
   assert_contains "$out" "$archive" || return
   "$repo/scripts/release.sh" verify >"$out" || return
-  assert_contains "$out" "Verified v0.1.0 at $commit" || return
-  mkdir "$d/extracted"
-  tar -xzf "$archive" -C "$d/extracted" || return
-  assert_eq 0.1.0 "$("$d/extracted/knockout.sh-v0.1.0/bin/knockout.sh" --version)" || return
-  cp -- "$archive" "$d/original.tar.gz"
-  printf 'tampered\n' >"$d/extracted/knockout.sh-v0.1.0/unexpected"
-  tar -czf "$archive" -C "$d/extracted" knockout.sh-v0.1.0 || return
+  assert_contains "$out" "Verified 0.1.0 at $commit" || return
+  assert_eq 0.1.0 "$("$archive" --version)" "--next builds the next minor version" || return
+  cp -- "$archive" "$d/original"
+  printf '# tampered\n' >>"$archive"
   if "$repo/scripts/release.sh" verify >"$out" 2>"$err"; then
-    fail_msg 'verify should reject a changed archive'; return 1
+    fail_msg 'verify should reject a changed release file'; return 1
   fi
-  assert_contains "$err" "Archive checksum changed" || return
+  assert_contains "$err" "Release file checksum changed" || return
   if "$repo/scripts/release.sh" v0.1.0 >"$out" 2>"$err"; then
-    fail_msg 'release should reject a changed archive'; return 1
+    fail_msg 'release should reject a changed release file'; return 1
   fi
-  assert_contains "$err" "Archive checksum changed" || return
+  assert_contains "$err" "Release file checksum changed" || return
   if [[ -e "$d/log" || -n "$(git -C "$repo" tag --list)" ]]; then
     fail_msg 'local release steps contacted the remote or created a tag'; return 1
   fi
-  cp -- "$d/original.tar.gz" "$archive"
+  cp -- "$d/original" "$archive"
+  printf '%064d  knockout.sh\n' 0 >"$archive.sha256.bad"
+  cp -- "$archive.sha256" "$d/original.sha256"
+  mv -- "$archive.sha256.bad" "$archive.sha256"
+  if "$repo/scripts/release.sh" verify >"$out" 2>"$err"; then
+    fail_msg 'verify should reject a changed checksum file'; return 1
+  fi
+  assert_contains "$err" "Release file checksum changed" || return
+  cp -- "$d/original.sha256" "$archive.sha256"
 
   export RELEASE_ARCHIVE="$archive"
   if RELEASE_TEST_FAIL=yes "$repo/scripts/release.sh" v0.1.0 >"$out" 2>"$err"; then
@@ -346,15 +363,15 @@ GH
   assert_not_contains "$d/log" "gh release create" || return
 
   rm -rf -- "$repo/output"
-  if "$repo/scripts/release.sh" v0.1.0 >"$out" 2>"$err"; then
+  if "$repo/scripts/release.sh" --next >"$out" 2>"$err"; then
     fail_msg 'the simulated upload should fail once'; return 1
   fi
   assert_contains "$err" "Asset upload failed" || return
   assert_contains "$out" "$archive" "release builds a missing output/" || return
   "$repo/scripts/release.sh" v0.1.0 >"$out" || return
   assert_contains "$out" "https://example.test/draft" || return
-  "$repo/scripts/release.sh" v0.1.0 >"$out" || return
-  assert_contains "$out" "already has a release or draft" || return
+  "$repo/scripts/release.sh" --next >"$out" || return
+  assert_contains "$out" "already has a release or draft for v0.1.0" || return
   assert_line_count_regex "$d/log" '^git push$' 1 || return
   assert_line_count_regex "$d/log" '^gh release create ' 1 || return
   assert_line_count_regex "$d/log" '^gh release upload ' 2 || return
