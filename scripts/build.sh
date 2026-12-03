@@ -15,7 +15,7 @@ Artifacts:
   output/knockout.sh.sha256    its checksum: (cd output && sha256sum -c knockout.sh.sha256)
   output/release.info          VERSION COMMIT
 
-A new build replaces output/. Publish a release with scripts/release.sh vX.Y.Z (or --next).
+A new build replaces output/. Create the release draft with scripts/release.sh draft.
 HELP
 }
 
@@ -90,7 +90,7 @@ build_release() (
   rm -rf -- output
   mv -T -- "$staging" output
   trap - EXIT
-  printf '%s\n' "$PWD/output/knockout.sh"
+  printf 'Built %s at %s\n%s\n' "$version" "$commit" "$PWD/output/knockout.sh"
 )
 
 build_main() (

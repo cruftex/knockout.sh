@@ -36,26 +36,28 @@ Both scripts require a clean checkout of `main` and run
 scripts/build.sh              # build output/ with the Git-derived (snapshot) version
 scripts/build.sh --next       # build the next release: the tag at HEAD, else the next minor
 scripts/build.sh vX.Y.Z       # build a given release
-scripts/release.sh verify     # check output/ against HEAD, the checksum and the version
-scripts/release.sh --next     # publish as a GitHub draft (or vX.Y.Z)
+scripts/release.sh draft      # create a GitHub draft release from the release build in output/
+scripts/release.sh verify     # optional: recheck output/ against HEAD, the checksum and the version
 ```
 
-`scripts/build.sh` writes to `output/`, replacing the previous build:
+`scripts/build.sh` writes to `output/`, replacing the previous build, and
+prints the version and commit it built:
 
 - `knockout.sh` and `knockout.sh.sha256`, the release assets
-- `release.info`: `VERSION COMMIT`
+- `release.info`: `VERSION COMMIT`, the build record `scripts/release.sh`
+  reads the tag and commit from
 
-To inspect a release before pushing the tag:
+A release takes two scripted steps:
 
 ```bash
-scripts/build.sh --next
-scripts/release.sh verify
-output/knockout.sh --version
-scripts/release.sh --next
+scripts/build.sh --next       # or vX.Y.Z; works offline
+scripts/release.sh draft
 ```
 
-The first three steps work offline. `scripts/release.sh` builds first if
-`output/` holds no build for the tag, retests, creates and pushes the tag,
-creates a draft release and uploads both assets. Rerun it to retry a failed
-step. Publishing requires GitHub CLI (`gh`) authentication and `main` to match
-GitHub. Review and publish the draft on GitHub.
+`scripts/release.sh draft` refuses a snapshot build. It verifies `output/`,
+retests, creates and pushes the tag `v` + VERSION, creates a draft release and
+uploads both assets. Rerun it to retry a failed step. It needs GitHub CLI
+(`gh`) authentication and `main` to match GitHub. At the end it prints the
+notes GitHub generated for the draft and the next steps: write the release
+notes with the `release-summary` skill, put them into the draft, and publish
+the draft on GitHub.

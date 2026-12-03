@@ -232,7 +232,7 @@ t_int_version() {
 }
 
 t_int_release_workflow() {
-  echo "# build stamps the Git version or --next, writes knockout.sh.sha256, release verifies it, builds if missing, and can retry a draft upload"
+  echo "# build stamps the Git version or --next, writes knockout.sh.sha256, release verifies it, drafts only release builds, and can retry a draft upload"
   local d root repo archive out err commit version
   case_dir release; d="$CASE_DIR"
   root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)" || return
@@ -280,7 +280,9 @@ printf 'gh %s\n' "$*" >>"$RELEASE_FIXTURE/log"
 case "$1 $2" in
   'auth status') ;;
   'api --hostname')
-    if [[ -f $RELEASE_FIXTURE/uploaded ]]; then
+    if [[ -f $RELEASE_FIXTURE/published ]]; then
+      printf 'false\ttrue\thttps://example.test/release\n'
+    elif [[ -f $RELEASE_FIXTURE/uploaded ]]; then
       printf 'true\ttrue\thttps://example.test/draft\n'
     elif [[ -f $RELEASE_FIXTURE/created ]]; then
       printf 'true\tfalse\thttps://example.test/draft\n'
@@ -300,6 +302,10 @@ case "$1 $2" in
     fi
     touch "$RELEASE_FIXTURE/uploaded"
     ;;
+  'release view')
+    [[ -f $RELEASE_FIXTURE/created ]]
+    printf '%s\n' 'generated notes for v0.1.0'
+    ;;
   *) exit 98 ;;
 esac
 GH
@@ -315,19 +321,29 @@ GH
     fail_msg 'a failed build should leave no output/'; return 1
   fi
   archive="$repo/output/knockout.sh"
+  if "$repo/scripts/release.sh" draft >"$out" 2>"$err"; then
+    fail_msg 'draft should fail without a build'; return 1
+  fi
+  assert_contains "$err" "Nothing built in output/" || return
   "$repo/scripts/build.sh" >"$out" || return
   assert_contains "$out" "$archive" || return
   version="$("$repo/bin/knockout.sh" --version)" || return
   [[ $version == 0.1.0-*-"$commit" ]] ||
     { fail_msg "unexpected Git version '$version'"; return 1; }
+  assert_contains "$out" "Built $version at $commit" || return
   assert_eq "$version" "$("$archive" --version)" "default build stamps the Git version" || return
   (cd "$repo/output" && sha256sum --quiet -c knockout.sh.sha256) ||
     { fail_msg 'knockout.sh.sha256 should check with sha256sum -c'; return 1; }
   "$repo/scripts/release.sh" verify >"$out" || return
   assert_contains "$out" "Verified $version at $commit" || return
+  if "$repo/scripts/release.sh" draft >"$out" 2>"$err"; then
+    fail_msg 'draft should reject a snapshot build'; return 1
+  fi
+  assert_contains "$err" "output/ holds snapshot $version" || return
 
   "$repo/scripts/build.sh" --next >"$out" || return
   assert_contains "$out" "$archive" || return
+  assert_contains "$out" "Built 0.1.0 at $commit" || return
   "$repo/scripts/release.sh" verify >"$out" || return
   assert_contains "$out" "Verified 0.1.0 at $commit" || return
   assert_eq 0.1.0 "$("$archive" --version)" "--next builds the next minor version" || return
@@ -337,7 +353,7 @@ GH
     fail_msg 'verify should reject a changed release file'; return 1
   fi
   assert_contains "$err" "Release file checksum changed" || return
-  if "$repo/scripts/release.sh" v0.1.0 >"$out" 2>"$err"; then
+  if "$repo/scripts/release.sh" draft >"$out" 2>"$err"; then
     fail_msg 'release should reject a changed release file'; return 1
   fi
   assert_contains "$err" "Release file checksum changed" || return
@@ -355,23 +371,32 @@ GH
   cp -- "$d/original.sha256" "$archive.sha256"
 
   export RELEASE_ARCHIVE="$archive"
-  if RELEASE_TEST_FAIL=yes "$repo/scripts/release.sh" v0.1.0 >"$out" 2>"$err"; then
+  if RELEASE_TEST_FAIL=yes "$repo/scripts/release.sh" draft >"$out" 2>"$err"; then
     fail_msg 'release should fail when tests fail'; return 1
   fi
   assert_contains "$err" "Release tests failed." || return
   assert_not_contains "$d/log" "git push" || return
   assert_not_contains "$d/log" "gh release create" || return
 
-  rm -rf -- "$repo/output"
   if "$repo/scripts/release.sh" --next >"$out" 2>"$err"; then
+    fail_msg 'release.sh --next is no longer a command'; return 1
+  fi
+  assert_contains "$err" "See scripts/release.sh --help." || return
+  if "$repo/scripts/release.sh" draft >"$out" 2>"$err"; then
     fail_msg 'the simulated upload should fail once'; return 1
   fi
   assert_contains "$err" "Asset upload failed" || return
-  assert_contains "$out" "$archive" "release builds a missing output/" || return
-  "$repo/scripts/release.sh" v0.1.0 >"$out" || return
-  assert_contains "$out" "https://example.test/draft" || return
-  "$repo/scripts/release.sh" --next >"$out" || return
-  assert_contains "$out" "already has a release or draft for v0.1.0" || return
+  "$repo/scripts/release.sh" draft >"$out" || return
+  assert_contains "$out" "Draft release v0.1.0: https://example.test/draft" || return
+  assert_contains "$out" "generated notes for v0.1.0" "draft prints the generated notes" || return
+  assert_contains "$out" "Next:" "draft prints the next steps" || return
+  "$repo/scripts/release.sh" draft >"$out" || return
+  assert_contains "$out" "generated notes for v0.1.0" "a rerun prints the notes again" || return
+  assert_contains "$out" "Next:" || return
+  touch "$d/published"
+  "$repo/scripts/release.sh" draft >"$out" || return
+  assert_contains "$out" "already has a published release for v0.1.0" || return
+  assert_not_contains "$out" "Next:" || return
   assert_line_count_regex "$d/log" '^git push$' 1 || return
   assert_line_count_regex "$d/log" '^gh release create ' 1 || return
   assert_line_count_regex "$d/log" '^gh release upload ' 2 || return
