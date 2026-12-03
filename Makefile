@@ -3,4 +3,4 @@ test:
 	bin/knockout.sh discover
 
 install:
-	./install.sh
+	scripts/install.sh

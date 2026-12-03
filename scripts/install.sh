@@ -2,7 +2,7 @@
 # Install knockout.sh into ~/.local/bin (or $PREFIX/bin): one copy of the
 # self-contained script as `knockout.sh`. Rerun to update.
 set -euo pipefail
-src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bin/knockout.sh"
+src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/bin/knockout.sh"
 dest="${PREFIX:-$HOME/.local}/bin"
 version="$("$src" --version)"
 mkdir -p "$dest"

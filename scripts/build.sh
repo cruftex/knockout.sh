@@ -4,14 +4,14 @@ set -euo pipefail
 build_usage() {
   cat <<'HELP'
 Usage:
-  ./build.sh vX.Y.Z    Test the clean main checkout and build the release
-                       artifacts into output/.
+  scripts/build.sh vX.Y.Z    Test the clean main checkout and build the release
+                               artifacts into output/.
 
 Artifacts:
   output/knockout.sh-vX.Y.Z.tar.gz   the release tarball, runner stamped with X.Y.Z
   output/release.info                TAG COMMIT SHA256 of the tarball
 
-A new build replaces output/. Publish it with ./release.sh vX.Y.Z.
+A new build replaces output/. Publish it with scripts/release.sh vX.Y.Z.
 HELP
 }
 
@@ -80,14 +80,14 @@ build_release() (
 build_main() (
   case "${1:-help}" in
     help|-h|--help)
-      [[ $# -le 1 ]] || die 'See ./build.sh --help.'
+      [[ $# -le 1 ]] || die 'See scripts/build.sh --help.'
       build_usage
       return 0
       ;;
-    v*) [[ $# == 1 ]] || die 'See ./build.sh --help.' ;;
-    *) die 'See ./build.sh --help.' ;;
+    v*) [[ $# == 1 ]] || die 'See scripts/build.sh --help.' ;;
+    *) die 'See scripts/build.sh --help.' ;;
   esac
-  cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null
+  cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." >/dev/null
   build_release "$1"
 )
 

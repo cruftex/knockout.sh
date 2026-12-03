@@ -164,7 +164,7 @@ t_int_version() {
   err="$d/err"
   checkout="$d/checkout"
   local installer
-  installer="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/install.sh"
+  installer="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/scripts/install.sh"
   sed "s/^KNOCKOUT_VERSION='[^']*'$/KNOCKOUT_VERSION='GIT'/" "$KO_UNDER_TEST" >"$d/knockout.sh"
   make_executable "$d/knockout.sh"
   local KO_UNDER_TEST="$d/knockout.sh"
@@ -192,9 +192,9 @@ t_int_version() {
   assert_file_empty "$out" || return
   assert_contains "$err" "-V must be used alone" || return
 
-  mkdir -p "$checkout/bin"
+  mkdir -p "$checkout/bin" "$checkout/scripts"
   cp -- "$KO_UNDER_TEST" "$checkout/bin/knockout.sh"
-  cp -- "$installer" "$checkout/install.sh"
+  cp -- "$installer" "$checkout/scripts/install.sh"
   local KO_UNDER_TEST="$checkout/bin/knockout.sh"
   git init -q "$checkout" || return
   git -C "$checkout" add bin/knockout.sh || return
@@ -213,7 +213,7 @@ t_int_version() {
     assert_eq "$version" "$(knockout_version)" "on-demand version"
   ) || return
 
-  PREFIX="$d/install" "$checkout/install.sh" >"$out" || return
+  PREFIX="$d/install" "$checkout/scripts/install.sh" >"$out" || return
   installed="$d/install/bin/knockout.sh"
   git -C "$checkout" -c user.name=Test -c user.email=test@example.org \
     -c tag.gpgSign=false tag -am release v0.1.0 || return
@@ -239,9 +239,9 @@ t_int_release_workflow() {
   repo="$d/repo"
   out="$d/out"
   err="$d/err"
-  mkdir -p "$repo/bin" "$d/tools" "$d/work"
-  cp -- "$root/build.sh" "$repo/build.sh"
-  cp -- "$root/release.sh" "$repo/release.sh"
+  mkdir -p "$repo/bin" "$repo/scripts" "$d/tools" "$d/work"
+  cp -- "$root/scripts/build.sh" "$repo/scripts/build.sh"
+  cp -- "$root/scripts/release.sh" "$repo/scripts/release.sh"
   cp -- "$root/bin/knockout.sh" "$repo/bin/knockout.sh"
   printf 'test:\n\t@test "$$RELEASE_TEST_FAIL" != yes\n' >"$repo/Makefile"
   printf '/output/\n' >"$repo/.gitignore"
@@ -306,7 +306,7 @@ GH
   make_executable "$d/tools/gh"
   export PATH="$d/tools:$PATH" RELEASE_FIXTURE="$d" RELEASE_COMMIT="$commit" TMPDIR="$d/work"
 
-  if RELEASE_TEST_FAIL=yes "$repo/build.sh" v0.1.0 >"$out" 2>"$err"; then
+  if RELEASE_TEST_FAIL=yes "$repo/scripts/build.sh" v0.1.0 >"$out" 2>"$err"; then
     fail_msg 'build should fail when tests fail'; return 1
   fi
   assert_contains "$err" "Release tests failed." || return
@@ -314,9 +314,9 @@ GH
     fail_msg 'a failed build should leave no output/'; return 1
   fi
   archive="$repo/output/knockout.sh-v0.1.0.tar.gz"
-  "$repo/build.sh" v0.1.0 >"$out" || return
+  "$repo/scripts/build.sh" v0.1.0 >"$out" || return
   assert_contains "$out" "$archive" || return
-  "$repo/release.sh" verify >"$out" || return
+  "$repo/scripts/release.sh" verify >"$out" || return
   assert_contains "$out" "Verified v0.1.0 at $commit" || return
   mkdir "$d/extracted"
   tar -xzf "$archive" -C "$d/extracted" || return
@@ -324,11 +324,11 @@ GH
   cp -- "$archive" "$d/original.tar.gz"
   printf 'tampered\n' >"$d/extracted/knockout.sh-v0.1.0/unexpected"
   tar -czf "$archive" -C "$d/extracted" knockout.sh-v0.1.0 || return
-  if "$repo/release.sh" verify >"$out" 2>"$err"; then
+  if "$repo/scripts/release.sh" verify >"$out" 2>"$err"; then
     fail_msg 'verify should reject a changed archive'; return 1
   fi
   assert_contains "$err" "Archive checksum changed" || return
-  if "$repo/release.sh" v0.1.0 >"$out" 2>"$err"; then
+  if "$repo/scripts/release.sh" v0.1.0 >"$out" 2>"$err"; then
     fail_msg 'release should reject a changed archive'; return 1
   fi
   assert_contains "$err" "Archive checksum changed" || return
@@ -338,7 +338,7 @@ GH
   cp -- "$d/original.tar.gz" "$archive"
 
   export RELEASE_ARCHIVE="$archive"
-  if RELEASE_TEST_FAIL=yes "$repo/release.sh" v0.1.0 >"$out" 2>"$err"; then
+  if RELEASE_TEST_FAIL=yes "$repo/scripts/release.sh" v0.1.0 >"$out" 2>"$err"; then
     fail_msg 'release should fail when tests fail'; return 1
   fi
   assert_contains "$err" "Release tests failed." || return
@@ -346,14 +346,14 @@ GH
   assert_not_contains "$d/log" "gh release create" || return
 
   rm -rf -- "$repo/output"
-  if "$repo/release.sh" v0.1.0 >"$out" 2>"$err"; then
+  if "$repo/scripts/release.sh" v0.1.0 >"$out" 2>"$err"; then
     fail_msg 'the simulated upload should fail once'; return 1
   fi
   assert_contains "$err" "Asset upload failed" || return
   assert_contains "$out" "$archive" "release builds a missing output/" || return
-  "$repo/release.sh" v0.1.0 >"$out" || return
+  "$repo/scripts/release.sh" v0.1.0 >"$out" || return
   assert_contains "$out" "https://example.test/draft" || return
-  "$repo/release.sh" v0.1.0 >"$out" || return
+  "$repo/scripts/release.sh" v0.1.0 >"$out" || return
   assert_contains "$out" "already has a release or draft" || return
   assert_line_count_regex "$d/log" '^git push$' 1 || return
   assert_line_count_regex "$d/log" '^gh release create ' 1 || return
@@ -362,7 +362,7 @@ GH
   assert_eq "output" "$(cd "$repo" && find . -maxdepth 1 -name 'output*' -printf '%P\n')" "only output/ should remain" || return
 
   git -C "$repo" -c commit.gpgSign=false commit --allow-empty -qm next || return
-  if "$repo/release.sh" verify >"$out" 2>"$err"; then
+  if "$repo/scripts/release.sh" verify >"$out" 2>"$err"; then
     fail_msg 'verify should reject a stale prepared commit'; return 1
   fi
   assert_contains "$err" 'differs from HEAD'

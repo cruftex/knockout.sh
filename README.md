@@ -73,8 +73,8 @@ the installer from the extracted directory. It contains a runner with the
 release version embedded.
 
 ```bash
-./install.sh          # copies bin/knockout.sh to ~/.local/bin/knockout.sh
-PREFIX=/usr/local ./install.sh   # install elsewhere; rerun to update
+scripts/install.sh                     # copies bin/knockout.sh to ~/.local/bin/knockout.sh
+PREFIX=/usr/local scripts/install.sh   # install elsewhere; rerun to update
 ```
 
 The command is `knockout.sh`, the project name, so it doesn't collide with

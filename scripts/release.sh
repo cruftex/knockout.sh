@@ -4,16 +4,16 @@ set -euo pipefail
 usage() {
   cat <<'HELP'
 Usage:
-  ./release.sh vX.Y.Z    Publish output/ as a GitHub draft: verify the build, retest,
-                         push the tag, and attach the tarball. Runs ./build.sh vX.Y.Z
-                         first if output/ has no build for the tag.
-  ./release.sh verify    Check the commit, checksum, and version of output/.
+  scripts/release.sh vX.Y.Z    Publish output/ as a GitHub draft: verify the build, retest,
+                                 push the tag, and attach the tarball. Runs scripts/build.sh vX.Y.Z
+                                 first if output/ has no build for the tag.
+  scripts/release.sh verify    Check the commit, checksum, and version of output/.
 
 To inspect a release before pushing the tag:
-  ./build.sh v0.1.0
-  ./release.sh verify
+  scripts/build.sh v0.1.0
+  scripts/release.sh verify
   tar -tzf output/knockout.sh-v0.1.0.tar.gz
-  ./release.sh v0.1.0
+  scripts/release.sh v0.1.0
 
 The first three steps work offline. Rerun the last step to retry.
 Publishing requires GitHub CLI authentication and main to match GitHub.
@@ -44,7 +44,7 @@ verify_package() {
   local current_checksum head runner_path
   head="$(git rev-parse HEAD)"
   [[ $head == "$commit" ]] ||
-    die "Built commit $commit differs from HEAD $head. Run ./build.sh $tag again."
+    die "Built commit $commit differs from HEAD $head. Run scripts/build.sh $tag again."
   current_checksum="$(sha256sum <"$archive")"
   [[ ${current_checksum%% *} == "$expected_checksum" ]] ||
     die "Archive checksum changed: $archive"
@@ -100,7 +100,7 @@ draft_release() (
   local existing is_draft has_asset starter_asset=0 draft_url=
 
   current="$(clean_main_commit)"
-  [[ $current == "$commit" ]] || die "HEAD differs from the built commit. Run ./build.sh $tag again."
+  [[ $current == "$commit" ]] || die "HEAD differs from the built commit. Run scripts/build.sh $tag again."
   staging="$(mktemp -d)"
   trap 'rm -rf -- "$staging"' EXIT
   upload_archive="$staging/${archive##*/}"
@@ -157,19 +157,19 @@ main() (
   local release_tag release_commit release_archive release_checksum
   case "$command" in
     help|-h|--help)
-      [[ $# -le 1 ]] || die 'See ./release.sh --help.'
+      [[ $# -le 1 ]] || die 'See scripts/release.sh --help.'
       usage
       return 0
       ;;
     verify|v*)
-      [[ $# == 1 ]] || die 'See ./release.sh --help.'
+      [[ $# == 1 ]] || die 'See scripts/release.sh --help.'
       ;;
-    *) die 'See ./release.sh --help.' ;;
+    *) die 'See scripts/release.sh --help.' ;;
   esac
 
-  cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null
+  cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." >/dev/null
   if [[ $command == verify ]]; then
-    [[ -d output ]] || die 'Nothing built in output/. Run ./build.sh vX.Y.Z first.'
+    [[ -d output ]] || die 'Nothing built in output/. Run scripts/build.sh vX.Y.Z first.'
     read_build_record output
     verify_package "$release_tag" "$release_commit" "$release_archive" "$release_checksum"
     printf 'Verified %s at %s\n%s\n' "$release_tag" "$release_commit" "$release_archive"
@@ -181,7 +181,7 @@ main() (
     IFS=' ' read -r built_tag extra <output/release.info || built_tag=
   fi
   if [[ $built_tag != "$command" ]]; then
-    ./build.sh "$command"
+    scripts/build.sh "$command"
   fi
   read_build_record output
   draft_release "$release_tag" "$release_commit" "$release_archive" "$release_checksum"
