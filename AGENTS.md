@@ -46,8 +46,8 @@ follow them unless the user decides otherwise.
 | `knockout.sh` = `knockout.sh run` | runs the cwd's test dir: `knockout-tests/` in it and `.` if marked; else a one-line error (make style) |
 | `knockout.sh run PATH…` | runs the given test dirs (non-recursive) and test files in order |
 | `knockout.sh discover` | runs all test dirs below the cwd (hidden dirs skipped, sorted) |
-| Options (before paths) | `--verbose` pass-through, `-k` keep tmpdir, `--tap-report`/`--junit-report <file>` reports; `-j` is reserved for parallel jobs |
-| `knockout.sh -v` | prints the resolved Git version or the version stamped into the installed copy |
+| Options (before paths) | `-v`/`--verbose` pass-through, `-k` keep tmpdir, `--tap-report`/`--junit-report <file>` reports; `-j` is reserved for parallel jobs |
+| `knockout.sh --version` (`-V`) | prints the resolved Git version or the version stamped into the installed copy |
 | `knockout_version` | prints the same version for Bash callers that source the runner |
 
 ## Shell rules (from the prompt, project wide)

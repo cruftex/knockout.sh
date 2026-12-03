@@ -2,8 +2,7 @@
 
 - [ ] improve release.sh
   - Add another step with a codex call to create a summary since last release
-  - release.sh finilise DIR should do the final release
-  - release.sh release v1.2.3 shoud do the complete workflow
+  - release.sh should also publish the draft (today: publish by hand on GitHub)
 - [ ] Implement Fail Fast semantics, parameter: --stop-on-error and env var KNOCKOUT_STOP_ON_ERROR=true
 - [ ] Assertions: Scan popular public projects with shell tests suites and propose a generic useful assertion library in docs/design/assertions-draft.md
 - [ ] Assertions: A failure cannot be pinned down to a line number. However, a failing assertion could print the line number. Define standard err pattern for a failure location.

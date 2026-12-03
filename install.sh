@@ -4,7 +4,7 @@
 set -euo pipefail
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bin/knockout.sh"
 dest="${PREFIX:-$HOME/.local}/bin"
-version="$("$src" -v)"
+version="$("$src" --version)"
 mkdir -p "$dest"
 # Stage beside the destination so the move is atomic.
 staged="$(mktemp "$dest/.knockout.sh.XXXXXX")"

@@ -172,8 +172,8 @@ To run many cases in one process in any language, use a
 knockout.sh                    # = knockout.sh run: run the test dir in the cwd
 knockout.sh [run] [OPTIONS] [PATH...]   # run test dirs and test files
 knockout.sh discover [OPTIONS]          # run all test dirs below the cwd
-# OPTIONS: [--verbose] [-k] [--tap-report <file>] [--junit-report <file>]
-knockout.sh -v                 # print the version
+# OPTIONS: [-v|--verbose] [-k] [--tap-report <file>] [--junit-report <file>]
+knockout.sh --version          # print the version (also -V)
 knockout.sh fn-suite           # print the bash t_* suite handler
 knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python unittest worker suite
 ```
@@ -196,7 +196,7 @@ knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python u
   directories are skipped.
 - Executable files run directly. Non-executable `*.sh` files run via `bash`.
   Anything else is a fatal error.
-- `--verbose` passes test stdout and stderr through. `-k` keeps the `.out`/`.err`/`.status`
+- `-v`/`--verbose` passes test stdout and stderr through. `-k` keeps the `.out`/`.err`/`.status`
   files of each test for inspection.
 - `--tap-report <file>` writes a TAP version 13 report, `--junit-report <file>` a JUnit XML report
   (for CI). JUnit includes stdout/stderr of failed and skipped tests, and `file`/`line`
@@ -204,7 +204,7 @@ knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python u
   `python3-unittest`. CI report actions such as `mikepenz/action-junit-report` turn
   these into annotations on GitHub.
 
-In a Git checkout, `-v` reports the version tag at `HEAD`, or a snapshot
+In a Git checkout, `--version` reports the version tag at `HEAD`, or a snapshot
 such as `0.2.0-20261117.091341-5b636a8a4933fc0cbc21b3e9a4c4e8cef913693f`.
 Snapshots use the next minor version after the highest reachable release tag,
 starting at `0.1.0`, plus the last commit's UTC timestamp and full SHA.

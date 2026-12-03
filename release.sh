@@ -4,94 +4,35 @@ set -euo pipefail
 usage() {
   cat <<'HELP'
 Usage:
-  ./release.sh check              Check the local checkout and run tests.
-  ./release.sh prepare vX.Y.Z     Build a tarball and print its temporary directory.
-  ./release.sh verify DIRECTORY   Check the tarball's commit, checksum, and version.
-  ./release.sh draft DIRECTORY    Retest, push the tag, and attach the tarball to a draft.
-  ./release.sh vX.Y.Z             Run the full workflow and clean up the local tarball.
+  ./release.sh vX.Y.Z    Publish output/ as a GitHub draft: verify the build, retest,
+                         push the tag, and attach the tarball. Runs ./build.sh vX.Y.Z
+                         first if output/ has no build for the tag.
+  ./release.sh verify    Check the commit, checksum, and version of output/.
 
 To inspect a release before pushing the tag:
-  ./release.sh check
-  prepared="$(./release.sh prepare v0.1.0)"
-  ./release.sh verify "$prepared"
-  tar -tzf "$prepared/knockout.sh-v0.1.0.tar.gz"
-  ./release.sh draft "$prepared"
+  ./build.sh v0.1.0
+  ./release.sh verify
+  tar -tzf output/knockout.sh-v0.1.0.tar.gz
+  ./release.sh v0.1.0
 
-The first three steps work offline. Keep the prepared directory for retries,
-then remove it when you are done.
-The draft step requires GitHub CLI authentication and main to match GitHub.
+The first three steps work offline. Rerun the last step to retry.
+Publishing requires GitHub CLI authentication and main to match GitHub.
 Use $release-summary in Codex for release notes, then publish the draft in GitHub.
 HELP
 }
 
-die() {
-  printf '%s\n' "$*" >&2
-  exit 1
-}
+# die, require_tag, clean_main_commit and check_release.
+source "$(dirname -- "${BASH_SOURCE[0]}")/build.sh"
 
-require_tag() {
-  [[ $1 =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
-    die 'Expected a release tag in the form vMAJOR.MINOR.PATCH.'
-}
-
-clean_main_commit() {
-  local branch status
-  branch="$(git branch --show-current)"
-  [[ $branch == main ]] || die 'Check out main before releasing.'
-  status="$(git status --porcelain --untracked-files=normal)"
-  [[ -z $status ]] || die 'The working tree must be clean before releasing.'
-  git rev-parse HEAD
-}
-
-check_release() {
-  local commit="$1" current
-  printf 'Testing %s\n' "$commit"
-  env PATH=/usr/bin:/bin make test || die 'Release tests failed.'
-  current="$(clean_main_commit)"
-  [[ $current == "$commit" ]] || die 'HEAD changed during the release checks.'
-}
-
-build_package() (
-  local tag="$1" commit="$2" destination="$3"
-  local package="knockout.sh-$tag" staging runner version archive checksum
-  staging="$(mktemp -d)"
-  trap 'rm -rf -- "$staging"' EXIT
-
-  git archive --prefix="$package/" "$commit" | tar -x -C "$staging"
-  runner="$staging/$package/bin/knockout.sh"
-  sed -i "s/^KNOCKOUT_VERSION='GIT'$/KNOCKOUT_VERSION='${tag#v}'/" "$runner"
-  version="$("$runner" -v)" || die 'Could not read the packaged version.'
-  [[ $version == "${tag#v}" ]] ||
-    die "Packaged version '$version' does not match release tag '$tag'."
-
-  archive="$destination/$package.tar.gz"
-  tar -czf "$archive" -C "$staging" "$package"
-  checksum="$(sha256sum <"$archive")"
-  printf '%s %s %s\n' "$tag" "$commit" "${checksum%% *}" >"$destination/release.info"
-)
-
-prepare_release() (
-  local tag="$1" commit directory
-  require_tag "$tag"
-  commit="$(clean_main_commit)"
-  directory="$(mktemp -d)"
-  trap 'rm -rf -- "$directory"' EXIT
-  build_package "$tag" "$commit" "$directory"
-  local output
-  output="$(realpath -- "$directory")"
-  trap - EXIT
-  printf '%s\n' "$output"
-)
-
-# Read the preparation record without executing it. Return values to main.
-read_prepared_release() {
+# Read the build record without executing it. Return values to main.
+read_build_record() {
   local directory="$1" extra expected_checksum
   IFS=' ' read -r release_tag release_commit expected_checksum extra <"$directory/release.info" ||
-    die "Could not read preparation record in $directory."
+    die "Could not read build record in $directory."
   require_tag "$release_tag"
   [[ $release_commit =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ &&
      $expected_checksum =~ ^[0-9a-f]{64}$ && -z $extra ]] ||
-    die "Invalid preparation record in $directory."
+    die "Invalid build record in $directory."
 
   release_archive="$directory/knockout.sh-$release_tag.tar.gz"
   [[ -f $release_archive ]] || die "Missing archive: $release_archive"
@@ -103,7 +44,7 @@ verify_package() {
   local current_checksum head runner_path
   head="$(git rev-parse HEAD)"
   [[ $head == "$commit" ]] ||
-    die "Prepared commit $commit differs from HEAD $head. Prepare the release again."
+    die "Built commit $commit differs from HEAD $head. Run ./build.sh $tag again."
   current_checksum="$(sha256sum <"$archive")"
   [[ ${current_checksum%% *} == "$expected_checksum" ]] ||
     die "Archive checksum changed: $archive"
@@ -159,7 +100,7 @@ draft_release() (
   local existing is_draft has_asset starter_asset=0 draft_url=
 
   current="$(clean_main_commit)"
-  [[ $current == "$commit" ]] || die 'HEAD differs from the prepared commit. Prepare the release again.'
+  [[ $current == "$commit" ]] || die "HEAD differs from the built commit. Run ./build.sh $tag again."
   staging="$(mktemp -d)"
   trap 'rm -rf -- "$staging"' EXIT
   upload_archive="$staging/${archive##*/}"
@@ -212,7 +153,7 @@ draft_release() (
 )
 
 main() (
-  local command="${1:-help}" directory= commit
+  local command="${1:-help}" built_tag= extra
   local release_tag release_commit release_archive release_checksum
   case "$command" in
     help|-h|--help)
@@ -220,47 +161,30 @@ main() (
       usage
       return 0
       ;;
-    prepare|verify|draft)
-      [[ $# == 2 ]] || die 'See ./release.sh --help.'
-      if [[ $command != prepare ]]; then
-        directory="$(realpath -e -- "$2")" || die "Cannot open prepared directory: $2"
-        [[ -d $directory ]] || die "Expected a prepared directory: $2"
-      fi
-      ;;
-    check|v*)
+    verify|v*)
       [[ $# == 1 ]] || die 'See ./release.sh --help.'
       ;;
     *) die 'See ./release.sh --help.' ;;
   esac
 
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null
-  case "$command" in
-    check)
-      commit="$(clean_main_commit)"
-      check_release "$commit"
-      ;;
-    prepare)
-      prepare_release "$2"
-      ;;
-    verify|draft)
-      read_prepared_release "$directory"
-      if [[ $command == verify ]]; then
-        verify_package "$release_tag" "$release_commit" "$release_archive" "$release_checksum"
-        printf 'Verified %s at %s\n%s\n' "$release_tag" "$release_commit" "$release_archive"
-      else
-        draft_release "$release_tag" "$release_commit" "$release_archive" "$release_checksum"
-      fi
-      ;;
-    *)
-      require_tag "$command"
-      commit="$(clean_main_commit)"
-      directory="$(mktemp -d)"
-      trap 'rm -rf -- "$directory"' EXIT
-      build_package "$command" "$commit" "$directory"
-      read_prepared_release "$directory"
-      draft_release "$release_tag" "$release_commit" "$release_archive" "$release_checksum"
-      ;;
-  esac
+  if [[ $command == verify ]]; then
+    [[ -d output ]] || die 'Nothing built in output/. Run ./build.sh vX.Y.Z first.'
+    read_build_record output
+    verify_package "$release_tag" "$release_commit" "$release_archive" "$release_checksum"
+    printf 'Verified %s at %s\n%s\n' "$release_tag" "$release_commit" "$release_archive"
+    return 0
+  fi
+
+  require_tag "$command"
+  if [[ -f output/release.info ]]; then
+    IFS=' ' read -r built_tag extra <output/release.info || built_tag=
+  fi
+  if [[ $built_tag != "$command" ]]; then
+    ./build.sh "$command"
+  fi
+  read_build_record output
+  draft_release "$release_tag" "$release_commit" "$release_archive" "$release_checksum"
 )
 
 main "$@"

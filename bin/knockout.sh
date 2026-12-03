@@ -94,7 +94,7 @@ export KNOCKOUT_VERSION
 #   (listing, worker setup or worker protocol).
 #
 # Optional parameters:
-# - --verbose : pass test stdout/stderr through in addition to capturing
+# - -v, --verbose : pass test stdout/stderr through in addition to capturing
 # - -k : keep temporary directory after execution
 # - --tap-report <file> : write a TAP version 13 report (ok/not ok per test, "# SKIP",
 #   suite errors as "not ok", plan line "1..N" at the end)
@@ -130,8 +130,8 @@ export KNOCKOUT_VERSION
 # - The script exports `KNOCKOUT_VERSION` with its embedded value. Child
 #   processes inherit `GIT` from a checkout or the concrete version from a
 #   stamped copy.
-# - `knockout.sh -v` must be used alone. It prints the resolved version followed
-#   by a newline and exits successfully before test discovery.
+# - `knockout.sh --version` (or `-V`) must be used alone. It prints the resolved
+#   version followed by a newline and exits successfully before test discovery.
 # - When the embedded version is `GIT`, resolve it from the checkout containing
 #   the tracked script. At a release tag `vMAJOR.MINOR.PATCH` on `HEAD`, use the
 #   highest such version without the `v`. Otherwise use the next minor version
@@ -560,8 +560,8 @@ knockout_version() {
 usage() {
   printf 'usage: %s [run] [OPTIONS] [PATH...]   # PATH: test dir or test file; default: the test dir in cwd\n' "${0##*/}" >&2
   printf '       %s discover [OPTIONS]          # all test dirs below cwd\n' "${0##*/}" >&2
-  printf '       OPTIONS: [--verbose] [-k] [--tap-report <file>] [--junit-report <file>]\n' >&2
-  printf '       %s -v   # print the embedded version\n' "${0##*/}" >&2
+  printf '       OPTIONS: [-v|--verbose] [-k] [--tap-report <file>] [--junit-report <file>]\n' >&2
+  printf '       %s --version | -V   # print the version\n' "${0##*/}" >&2
   printf '       %s fn-suite   # print t_* suite handler; use: source <(knockout.sh fn-suite)\n' "${0##*/}" >&2
   printf '       %s python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python unittest worker suite\n' "${0##*/}" >&2
   exit 1
@@ -1434,7 +1434,7 @@ OPT_SHIFT=0
 # Parse run options and record the number of consumed arguments in OPT_SHIFT.
 parse_options() {
   local opt OPTIND=1
-  while getopts ":k-:" opt; do
+  while getopts ":kv-:" opt; do
     case "$opt" in
       -)
         # Match the whole token so a long option cannot be part of a short option group.
@@ -1454,6 +1454,7 @@ parse_options() {
         esac
         ;;
       k) KEEP_TMP=1 ;;
+      v) V_PASS=1 ;;
       *) usage ;;
     esac
   done
@@ -1461,7 +1462,7 @@ parse_options() {
 }
 
 main() {
-  if [[ $# -eq 1 && $1 == -v ]]; then
+  if [[ $# -eq 1 && ( $1 == --version || $1 == -V ) ]]; then
     knockout_version
     return 0
   fi

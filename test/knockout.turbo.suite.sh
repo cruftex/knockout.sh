@@ -155,7 +155,7 @@ t_int_usage_without_args() {
 }
 
 t_int_version() {
-  echo "# -v prints the embedded value outside Git and resolves snapshots in a checkout"
+  echo "# --version and -V print the embedded value outside Git and resolves snapshots in a checkout"
   local d out err checkout sha version installed
   case_dir version; d="$CASE_DIR"
   out="$d/out"
@@ -168,19 +168,25 @@ t_int_version() {
   local KO_UNDER_TEST="$d/knockout.sh"
   cd "$d"
 
-  run_ko "$out" "$err" -v
-  assert_eq "0" "$KO_RC" "-v should exit before discovery" || return
+  run_ko "$out" "$err" --version
+  assert_eq "0" "$KO_RC" "--version should exit before discovery" || return
   assert_file_empty "$err" || return
   cmp -s "$out" <(printf 'GIT\n') ||
     { fail_msg "expected exactly one line with the embedded GIT value"; return 1; }
 
-  run_ko "$out" "$err" run -v
-  assert_eq "1" "$KO_RC" "run -v should be rejected" || return
+  run_ko "$out" "$err" -V
+  assert_eq "0" "$KO_RC" "-V should exit before discovery" || return
+  assert_file_empty "$err" || return
+  cmp -s "$out" <(printf 'GIT\n') ||
+    { fail_msg "-V: expected exactly one line with the embedded GIT value"; return 1; }
+
+  run_ko "$out" "$err" run --version
+  assert_eq "1" "$KO_RC" "run --version should be rejected" || return
   assert_file_empty "$out" || return
   assert_contains "$err" "usage:" || return
 
-  run_ko "$out" "$err" -v -k
-  assert_eq "1" "$KO_RC" "-v with other options should be rejected" || return
+  run_ko "$out" "$err" --version -k
+  assert_eq "1" "$KO_RC" "--version with other options should be rejected" || return
   assert_file_empty "$out" || return
   assert_contains "$err" "usage:" || return
 
@@ -194,7 +200,7 @@ t_int_version() {
     -c user.name=Test -c user.email=test@example.org -c commit.gpgSign=false commit -qm first || return
   sha="$(git -C "$checkout" rev-parse HEAD)" || return
   version="0.1.0-20240202.223506-$sha"
-  assert_eq "$version" "$("$KO_UNDER_TEST" -v)" "untagged snapshot" || return
+  assert_eq "$version" "$("$KO_UNDER_TEST" --version)" "untagged snapshot" || return
   (
     unset KNOCKOUT_VERSION
     git() { fail_msg "Git called while sourcing"; return 1; }
@@ -209,12 +215,12 @@ t_int_version() {
   installed="$d/install/bin/knockout.sh"
   git -C "$checkout" -c user.name=Test -c user.email=test@example.org \
     -c tag.gpgSign=false tag -am release v0.1.0 || return
-  assert_eq 0.1.0 "$("$KO_UNDER_TEST" -v)" "exact release tag" || return
+  assert_eq 0.1.0 "$("$KO_UNDER_TEST" --version)" "exact release tag" || return
   GIT_COMMITTER_DATE='2024-02-04T01:02:03Z' git -C "$checkout" \
     -c user.name=Test -c user.email=test@example.org -c commit.gpgSign=false commit --allow-empty -qm next || return
   sha="$(git -C "$checkout" rev-parse HEAD)" || return
-  assert_eq "0.2.0-20240204.010203-$sha" "$("$KO_UNDER_TEST" -v)" "next minor snapshot" || return
-  assert_eq "$version" "$("$installed" -v)" "installed version should stay fixed" || return
+  assert_eq "0.2.0-20240204.010203-$sha" "$("$KO_UNDER_TEST" --version)" "next minor snapshot" || return
+  assert_eq "$version" "$("$installed" --version)" "installed version should stay fixed" || return
   (
     unset KNOCKOUT_VERSION
     source "$installed"
@@ -224,17 +230,19 @@ t_int_version() {
 }
 
 t_int_release_workflow() {
-  echo "# release preparation works offline, verifies the archive, and can retry a draft upload"
-  local d root repo prepared archive out err commit
+  echo "# build works offline into output/, release verifies it, builds if missing, and can retry a draft upload"
+  local d root repo archive out err commit
   case_dir release; d="$CASE_DIR"
   root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)" || return
   repo="$d/repo"
   out="$d/out"
   err="$d/err"
   mkdir -p "$repo/bin" "$d/tools" "$d/work"
+  cp -- "$root/build.sh" "$repo/build.sh"
   cp -- "$root/release.sh" "$repo/release.sh"
   cp -- "$root/bin/knockout.sh" "$repo/bin/knockout.sh"
   printf 'test:\n\t@test "$$RELEASE_TEST_FAIL" != yes\n' >"$repo/Makefile"
+  printf '/output/\n' >"$repo/.gitignore"
   git init --template= -qb main "$repo" || return
   git -C "$repo" add . || return
   git -C "$repo" -c user.name=Test -c user.email=test@example.org \
@@ -296,27 +304,30 @@ GH
   make_executable "$d/tools/gh"
   export PATH="$d/tools:$PATH" RELEASE_FIXTURE="$d" RELEASE_COMMIT="$commit" TMPDIR="$d/work"
 
-  if RELEASE_TEST_FAIL=yes "$repo/release.sh" check >"$out" 2>"$err"; then
-    fail_msg 'release check should fail when tests fail'; return 1
+  if RELEASE_TEST_FAIL=yes "$repo/build.sh" v0.1.0 >"$out" 2>"$err"; then
+    fail_msg 'build should fail when tests fail'; return 1
   fi
   assert_contains "$err" "Release tests failed." || return
-  "$repo/release.sh" check >"$out" || return
-  prepared="$("$repo/release.sh" prepare v0.1.0)" || return
-  archive="$prepared/knockout.sh-v0.1.0.tar.gz"
-  "$repo/release.sh" verify "$prepared" >"$out" || return
+  if [[ -e $repo/output ]]; then
+    fail_msg 'a failed build should leave no output/'; return 1
+  fi
+  archive="$repo/output/knockout.sh-v0.1.0.tar.gz"
+  "$repo/build.sh" v0.1.0 >"$out" || return
+  assert_contains "$out" "$archive" || return
+  "$repo/release.sh" verify >"$out" || return
   assert_contains "$out" "Verified v0.1.0 at $commit" || return
   mkdir "$d/extracted"
   tar -xzf "$archive" -C "$d/extracted" || return
-  assert_eq 0.1.0 "$("$d/extracted/knockout.sh-v0.1.0/bin/knockout.sh" -v)" || return
+  assert_eq 0.1.0 "$("$d/extracted/knockout.sh-v0.1.0/bin/knockout.sh" --version)" || return
   cp -- "$archive" "$d/original.tar.gz"
   printf 'tampered\n' >"$d/extracted/knockout.sh-v0.1.0/unexpected"
   tar -czf "$archive" -C "$d/extracted" knockout.sh-v0.1.0 || return
-  if "$repo/release.sh" verify "$prepared" >"$out" 2>"$err"; then
+  if "$repo/release.sh" verify >"$out" 2>"$err"; then
     fail_msg 'verify should reject a changed archive'; return 1
   fi
   assert_contains "$err" "Archive checksum changed" || return
-  if "$repo/release.sh" draft "$prepared" >"$out" 2>"$err"; then
-    fail_msg 'draft should reject a changed archive'; return 1
+  if "$repo/release.sh" v0.1.0 >"$out" 2>"$err"; then
+    fail_msg 'release should reject a changed archive'; return 1
   fi
   assert_contains "$err" "Archive checksum changed" || return
   if [[ -e "$d/log" || -n "$(git -C "$repo" tag --list)" ]]; then
@@ -325,28 +336,31 @@ GH
   cp -- "$d/original.tar.gz" "$archive"
 
   export RELEASE_ARCHIVE="$archive"
-  if RELEASE_TEST_FAIL=yes "$repo/release.sh" draft "$prepared" >"$out" 2>"$err"; then
-    fail_msg 'draft should fail when tests fail'; return 1
+  if RELEASE_TEST_FAIL=yes "$repo/release.sh" v0.1.0 >"$out" 2>"$err"; then
+    fail_msg 'release should fail when tests fail'; return 1
   fi
   assert_contains "$err" "Release tests failed." || return
   assert_not_contains "$d/log" "git push" || return
   assert_not_contains "$d/log" "gh release create" || return
 
-  if "$repo/release.sh" draft "$prepared" >"$out" 2>"$err"; then
+  rm -rf -- "$repo/output"
+  if "$repo/release.sh" v0.1.0 >"$out" 2>"$err"; then
     fail_msg 'the simulated upload should fail once'; return 1
   fi
   assert_contains "$err" "Asset upload failed" || return
-  "$repo/release.sh" draft "$prepared" >"$out" || return
+  assert_contains "$out" "$archive" "release builds a missing output/" || return
+  "$repo/release.sh" v0.1.0 >"$out" || return
   assert_contains "$out" "https://example.test/draft" || return
   "$repo/release.sh" v0.1.0 >"$out" || return
   assert_contains "$out" "already has a release or draft" || return
   assert_line_count_regex "$d/log" '^git push$' 1 || return
   assert_line_count_regex "$d/log" '^gh release create ' 1 || return
   assert_line_count_regex "$d/log" '^gh release upload ' 2 || return
-  assert_eq "$prepared" "$(find "$d/work" -mindepth 1 -maxdepth 1 -type d)" "only the prepared directory should remain" || return
+  assert_eq "" "$(find "$d/work" -mindepth 1 -maxdepth 1)" "no temporary directories should remain" || return
+  assert_eq "output" "$(cd "$repo" && find . -maxdepth 1 -name 'output*' -printf '%P\n')" "only output/ should remain" || return
 
   git -C "$repo" -c commit.gpgSign=false commit --allow-empty -qm next || return
-  if "$repo/release.sh" verify "$prepared" >"$out" 2>"$err"; then
+  if "$repo/release.sh" verify >"$out" 2>"$err"; then
     fail_msg 'verify should reject a stale prepared commit'; return 1
   fi
   assert_contains "$err" 'differs from HEAD'
@@ -492,7 +506,7 @@ SCRIPT
 }
 
 t_int_options_verbose_k_d() {
-  echo "# run PATH selects a test dir, --verbose passes stdout through, -k keeps artifacts, --tap-report/--junit-report write reports"
+  echo "# run PATH selects a test dir, -v/--verbose passes stdout through, -k keeps artifacts, --tap-report/--junit-report write reports"
   local d t out err kept
   case_dir options; d="$CASE_DIR"
   mkdir -p "$d/tests"
@@ -525,6 +539,11 @@ SCRIPT
 
   run_ko "$out" "$err" run --verbose "$d/tests"
   assert_eq "0" "$KO_RC" "run --verbose PATH should pass" || return
+  assert_contains "$out" "visible stdout" || return
+  assert_file_empty "$err" || return
+
+  run_ko "$out" "$err" run -v "$d/tests"
+  assert_eq "0" "$KO_RC" "run -v PATH should pass" || return
   assert_contains "$out" "visible stdout" || return
   assert_file_empty "$err" || return
 }
