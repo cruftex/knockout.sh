@@ -26,3 +26,7 @@
   Decide: skip unreadable dirs silently, or report them as one clear line; add a test.
 - [ ] `-vv` (formerly `-v`) also passes the phase L listing output through (`#!testsuite`, `#@`
   lines, test names). Probably only the output of the cases should be passed through.
+- [ ] README progress sample shows `examples/example.suite.sh::later` (SKIP), but no `t_later`
+  exists in the examples. Update the sample or add the test.
+- [ ] `examples/example.turbo.suite.sh` is a byte-for-byte copy of `examples/example.suite.sh`
+  (its header even says the same); make it show something turbo-specific or drop it.

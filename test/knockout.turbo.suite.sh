@@ -865,14 +865,11 @@ t_pass() { echo "# passes"; echo "args: $*"; }
 t_fail() { echo "# fails"; echo "boom" >&2; }
 t_spaces() { echo "# spaces"; [[ "$1" == "a b" && "$2" == "c" ]]; }
 t_status() { echo "# status"; return 3; }
+d_pass() { echo x; }
+d_spaces() { echo '"a b" c'; }
 BODY
   write_fn_suite "$d/s.suite.sh" <<<"$body"
   write_fn_suite "$d/s.turbo.suite.sh" <<<"$body"
-  # Listing with a spaced argument for t_spaces: override the generated listing.
-  local f
-  for f in "$d/s.suite.sh" "$d/s.turbo.suite.sh"; do
-    sed -i 's/^testsuite_main "\$@"$/if (( $# == 0 )) \&\& [[ "${BASH_SOURCE[0]}" == "$0" ]]; then printf "#!testsuite\\npass x\\nfail\\nspaces \\"a b\\" c\\nstatus\\n"; exit 88; fi\ntestsuite_main "$@"/' "$f"
-  done
 
   run_unit "$d/f.out" "$d/f.err" "$d/s.suite.sh"
   local forked_status="$KO_RC"
@@ -889,6 +886,83 @@ BODY
   assert_contains "$d/t.err" "rerun: bash $d/s.turbo.suite.sh fail" || return
   assert_contains "$d/f.err" "rerun: bash $d/s.suite.sh status" || return
   assert_not_contains "$d/f.err" "rerun: bash $d/s.suite.sh pass" || return
+}
+
+t_unit_fn_suite_data_provider_lists_rows() {
+  echo "# fn-suite d_NAME provides the cases of t_NAME, one line each (forked and turbo)"
+  local d body
+  case_dir data-provider; d="$CASE_DIR"
+  read -r -d '' body <<'BODY' || true
+t_x() { echo "# x $*"; [[ "$1" != b || "$2" != 2 ]] || { echo "b 2 fails" >&2; return 1; }; }
+d_x() {
+  local a n
+  for a in a b; do for n in 1 2; do echo "$a $n"; done; done
+  printf 'tab\tw x\n'
+}
+t_y() { echo "# y"; }
+BODY
+  write_fn_suite "$d/s.suite.sh" <<<"$body"
+  write_fn_suite "$d/s.turbo.suite.sh" <<<"$body"
+
+  local listing rc=0 loc_x loc_y
+  listing="$(bash "$d/s.suite.sh")" || rc=$?
+  assert_eq "88" "$rc" "listing should exit 88" || return
+  loc_x="#@ $d/s.suite.sh:$(grep -n '^t_x()' "$d/s.suite.sh" | cut -d: -f1)"
+  loc_y="#@ $d/s.suite.sh:$(grep -n '^t_y()' "$d/s.suite.sh" | cut -d: -f1)"
+  assert_eq "#!testsuite
+$loc_x
+x a 1
+$loc_x
+x a 2
+$loc_x
+x b 1
+$loc_x
+x b 2
+$loc_x
+x	tab	w x
+$loc_y
+y" "$listing" "listing should expand the provider rows" || return
+
+  run_unit "$d/f.out" "$d/f.err" "$d/s.suite.sh"
+  assert_eq "1" "$KO_RC" "the failing row should fail the run" || return
+  assert_contains "$d/f.out" "1/6 $d/s.suite.sh::x (a 1)  " || return
+  assert_contains "$d/f.out" "4/6 $d/s.suite.sh::x (b 2)  " || return
+  assert_contains "$d/f.out" "5/6 $d/s.suite.sh::x (tab w\\ x)  " || return
+  assert_contains "$d/f.out" "-- x tab w x" || return
+  assert_contains "$d/f.out" "6/6 $d/s.suite.sh::y  " || return
+  assert_contains "$d/f.err" "rerun: bash $d/s.suite.sh x b 2" || return
+  assert_line_count_regex "$d/f.err" '^rerun:' 1 || return
+
+  run_unit "$d/t.out" "$d/t.err" "$d/s.turbo.suite.sh"
+  assert_eq "1" "$KO_RC" "turbo exit status should match forked" || return
+  assert_eq "$(normalize_run "$d/f.out")" "$(normalize_run "$d/t.out")" "turbo stdout should match forked" || return
+  assert_eq "$(normalize_run "$d/f.err")" "$(normalize_run "$d/t.err")" "turbo error report should match forked" || return
+}
+
+t_unit_fn_suite_data_provider_errors() {
+  echo "# a d_NAME provider that fails, prints no case, or has no t_NAME fails the listing"
+  local d name
+  case_dir data-provider-errors; d="$CASE_DIR"
+  write_fn_suite "$d/empty.suite.sh" <<'BODY'
+t_e() { :; }
+d_e() { :; }
+BODY
+  write_fn_suite "$d/failing.suite.sh" <<'BODY'
+t_f() { :; }
+d_f() { echo a; false; echo b; }
+BODY
+  write_fn_suite "$d/orphan.suite.sh" <<'BODY'
+t_ok() { :; }
+d_z() { echo q; }
+BODY
+  for name in empty failing orphan; do
+    KO_COMPACT=1 run_unit "$d/$name.out" "$d/$name.err" "$d/$name.suite.sh"
+    assert_eq "1" "$KO_RC" "$name provider should fail the run" || return
+    assert_contains "$d/$name.out" "$d/$name.suite.sh  E  " || return
+  done
+  assert_contains "$d/empty.err" "Error: data provider d_e printed no case" || return
+  assert_contains "$d/failing.err" "Error: data provider d_f failed with status 1" || return
+  assert_contains "$d/orphan.err" "Error: data provider d_z has no test function t_z" || return
 }
 
 t_unit_vvv_traces_fn_suite_cases() {

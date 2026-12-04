@@ -180,12 +180,10 @@ esac
 [S 4/4] t/math.suite.sh::add (-1 1 0)  0.002s
 ```
 
-The built-in `fn-suite` handler lists only function names. Each `t_*` function is
-one case without arguments.
+The built-in `fn-suite` handler takes a data provider: `d_add` prints the
+argument lines of `t_add`, one case per line (see `examples/data-driven.suite.sh`).
 
-**Verdict: covered** through the protocol. Possible later: let `fn-suite` take
-parameter lines (e.g. a `t_add_params` function). Only add this when a real suite
-needs it.
+**Verdict: covered** through the protocol, and in `fn-suite` by `d_*` providers.
 
 ## Mocks and spies
 

@@ -276,6 +276,11 @@ counter: plain files as `T`, suite cases as `S`.
 Naming is strict: a broken suite listing is a failure, and so is a file *not*
 named as a suite that emits testsuite output (the error hints to rename it).
 
+The listing makes any suite data driven: print one line per case with its
+arguments. `examples/data-driven-raw.suite.sh` writes the protocol by hand and
+lists the cross product of two dimensions (implementation × input) as
+TAB-separated lines.
+
 ### Writing suites in Bash
 
 `knockout.sh fn-suite` prints a handler implementing the protocol for `t_*`
@@ -321,6 +326,32 @@ every test. If the sourced script only defines functions (no side effects when
 sourced), name the suite `*.turbo.suite.sh` so it runs once per run. With 200
 cases sourcing a small library: 1.97s with a `ROOT=$(cd … && pwd)` line, 1.63s
 with `TESTSUITE_DIR`, and 0.22s as a turbo suite.
+
+#### Data-driven cases
+
+A function `d_NAME` is the data provider of `t_NAME`: each line it prints is
+one case, listed as the test name followed by the line as its arguments (split
+on TABs if the line has one, else as Bash words). Nested loops give a matrix:
+
+```bash
+t_sum() { echo "# $1 adds $2 and $3"; [[ "$("$1" "$2" "$3")" == "$4" ]]; }
+d_sum() {
+  for impl in sum_arith sum_awk; do
+    for row in "0 0 0" "2 3 5" "-3 4 1"; do echo "$impl $row"; done
+  done
+}
+```
+
+```
+1/6 examples/data-driven.suite.sh::sum (sum_arith 0 0 0)  0.014s  -- sum_arith adds 0 and 0
+2/6 examples/data-driven.suite.sh::sum (sum_arith 2 3 5)  0.014s  -- sum_arith adds 2 and 3
+...
+```
+
+A failed case's `rerun:` line runs just that row, e.g.
+`bash examples/data-driven.suite.sh sum sum_awk 2 3 5`. A provider that fails or
+prints nothing, and a `d_*` function without a matching `t_*`, fails the
+listing. See `examples/data-driven.suite.sh`.
 
 ### Turbo suites
 

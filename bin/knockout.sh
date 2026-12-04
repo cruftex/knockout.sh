@@ -288,6 +288,14 @@ export KNOCKOUT_VERSION
 #       - The prefix is stripped from the printed names
 #       - Before each name, print "#@ FILE:LINE" with the function's definition
 #         (declare -F under extdebug, in a subshell)
+#       - Data provider: if a function "d_" + name exists for a listed test,
+#         it is called instead of listing the name once. Each line it prints to
+#         stdout is one case: the name, then the line as its arguments (joined
+#         with a TAB if the line contains a TAB, else with a space). Each case
+#         is preceded by the "#@ FILE:LINE" of the test function.
+#       - A provider that fails (non-zero status) or prints no line, and a
+#         "d_" function without a test function, is an error on stderr: the
+#         listing fails.
 #       - The list is prepared using exactly ONE awk invocation
 #     * Exit with status code 88
 #
@@ -344,19 +352,57 @@ testsuite_main() {
   # If executed without args: print testsuite listing and exit 88.
   if (( $# == 0 )); then
     echo "#!testsuite"
+    local -a __ko_list __ko_rows __ko_ds
+    local __ko_i __ko_loc __ko_name __ko_row __ko_d __ko_rc
     # extdebug: declare -F NAME... prints "NAME LINE FILE" (the definition).
-    (
-      shopt -s extdebug
-      mapfile -t __ko_fns < <(compgen -A function -- "$prefix")
-      if (( ${#__ko_fns[@]} )); then declare -F "${__ko_fns[@]}"; fi
-    ) | awk -v p="$prefix" '
-      { name = $1; line = $2; file = $0; sub(/^[^ ]+ [^ ]+ /, "", file) }
-      index(name, p) == 1 {
-        sub("^" p, "", name)
-        print "#@ " file ":" line
-        print name
-      }
-    '
+    # __ko_list: pairs of "#@ FILE:LINE" and test name.
+    mapfile -t __ko_list < <(
+      (
+        shopt -s extdebug
+        mapfile -t __ko_fns < <(compgen -A function -- "$prefix")
+        if (( ${#__ko_fns[@]} )); then declare -F "${__ko_fns[@]}"; fi
+      ) | awk -v p="$prefix" '
+        { name = $1; line = $2; file = $0; sub(/^[^ ]+ [^ ]+ /, "", file) }
+        index(name, p) == 1 {
+          sub("^" p, "", name)
+          print "#@ " file ":" line
+          print name
+        }
+      '
+    )
+    __ko_rc=0; wait "$!" || __ko_rc=$?
+    (( __ko_rc == 0 )) || { echo "Error: listing test functions failed with status $__ko_rc" >&2; exit 88; }
+    for (( __ko_i = 0; __ko_i + 1 < ${#__ko_list[@]}; __ko_i += 2 )); do
+      __ko_loc="${__ko_list[__ko_i]}"
+      __ko_name="${__ko_list[__ko_i + 1]}"
+      if ! declare -F "d_$__ko_name" >/dev/null; then
+        printf '%s\n%s\n' "$__ko_loc" "$__ko_name"
+        continue
+      fi
+      # Data provider: one case per output line.
+      mapfile -t __ko_rows < <("d_$__ko_name")
+      __ko_rc=0; wait "$!" || __ko_rc=$?
+      if (( __ko_rc != 0 )); then
+        echo "Error: data provider d_$__ko_name failed with status $__ko_rc" >&2
+        continue
+      fi
+      if (( ${#__ko_rows[@]} == 0 )); then
+        echo "Error: data provider d_$__ko_name printed no case" >&2
+        continue
+      fi
+      for __ko_row in "${__ko_rows[@]}"; do
+        if [[ "$__ko_row" == *$'\t'* ]]; then
+          printf '%s\n%s\t%s\n' "$__ko_loc" "$__ko_name" "$__ko_row"
+        else
+          printf '%s\n%s %s\n' "$__ko_loc" "$__ko_name" "$__ko_row"
+        fi
+      done
+    done
+    mapfile -t __ko_ds < <(compgen -A function -- d_ || true)
+    for __ko_d in "${__ko_ds[@]}"; do
+      declare -F "${prefix}${__ko_d#d_}" >/dev/null ||
+        echo "Error: data provider $__ko_d has no test function ${prefix}${__ko_d#d_}" >&2
+    done
     exit 88
   fi
 
