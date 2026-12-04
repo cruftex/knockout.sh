@@ -30,7 +30,8 @@ user-visible effect. Keep all three Markdown headings in this order:
 
 Use concise bullets and put each change in one section. Use `None.` for
 any empty section. Write the Markdown to `output/release-notes.md`,
-replacing an existing file, and tell the user the path so they can paste
-it into their GitHub draft. Run this after `scripts/build.sh`, which
-replaces `output/`. `output/` is ignored by Git; change no other file in
-the repository and leave the GitHub release unchanged.
+replacing an existing file, and tell the user the path:
+`scripts/release.sh draft` puts it into the GitHub draft. Run this after
+`scripts/build.sh`, which replaces `output/`. `output/` is ignored by Git;
+change no other file in the repository and leave the GitHub release
+unchanged.

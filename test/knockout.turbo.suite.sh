@@ -265,7 +265,7 @@ t_int_version() {
 }
 
 t_int_release_workflow() {
-  echo "# build stamps the Git version or --next, writes knockout.sh.sha256, release verifies it, drafts only release builds, and can retry a draft upload"
+  echo "# build stamps the Git version or --next, writes knockout.sh.sha256, release verifies it, drafts only release builds, can retry a draft upload, and puts output/release-notes.md into the draft"
   local d root repo archive out err commit version
   case_dir release; d="$CASE_DIR"
   root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)" || return
@@ -322,7 +322,13 @@ case "$1 $2" in
     fi
     ;;
   'release create')
+    [[ $* != *' --notes-file '* ]] || cp -- "${@: -1}" "$RELEASE_FIXTURE/notes"
     touch "$RELEASE_FIXTURE/created"
+    printf '%s\n' 'https://example.test/draft'
+    ;;
+  'release edit')
+    [[ -f $RELEASE_FIXTURE/created && ${@: -2:1} == --notes-file ]]
+    cp -- "${@: -1}" "$RELEASE_FIXTURE/notes"
     printf '%s\n' 'https://example.test/draft'
     ;;
   'release upload')
@@ -337,7 +343,11 @@ case "$1 $2" in
     ;;
   'release view')
     [[ -f $RELEASE_FIXTURE/created ]]
-    printf '%s\n' 'generated notes for v0.1.0'
+    if [[ -f $RELEASE_FIXTURE/notes ]]; then
+      cat -- "$RELEASE_FIXTURE/notes"
+    else
+      printf '%s\n' 'generated notes for v0.1.0'
+    fi
     ;;
   *) exit 98 ;;
 esac
@@ -427,6 +437,20 @@ GH
   "$repo/scripts/release.sh" draft >"$out" || return
   assert_contains "$out" "generated notes for v0.1.0" "a rerun prints the notes again" || return
   assert_contains "$out" "Next:" || return
+  assert_contains "$out" "Rerun scripts/release.sh draft" "without notes, the next steps say how to put them" || return
+  assert_line_count_regex "$d/log" '^gh release create .* --generate-notes$' 1 || return
+  assert_not_contains "$d/log" "gh release edit" || return
+  : >"$repo/output/release-notes.md"
+  if "$repo/scripts/release.sh" draft >"$out" 2>"$err"; then
+    fail_msg 'draft should reject empty release notes'; return 1
+  fi
+  assert_contains "$err" "Empty release notes" || return
+  printf '%s\n' '## Highlights' '- notes from the file' >"$repo/output/release-notes.md"
+  "$repo/scripts/release.sh" draft >"$out" || return
+  assert_contains "$out" "notes from the file" "a rerun puts output/release-notes.md into the draft" || return
+  assert_contains "$out" "(from output/release-notes.md)" || return
+  assert_not_contains "$out" "Rerun scripts/release.sh draft" || return
+  assert_line_count_regex "$d/log" '^gh release edit v0\.1\.0 .* --notes-file ' 1 || return
   touch "$d/published"
   "$repo/scripts/release.sh" draft >"$out" || return
   assert_contains "$out" "already has a published release for v0.1.0" || return

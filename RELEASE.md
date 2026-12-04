@@ -47,21 +47,24 @@ prints the version and commit it built:
 - `release.info`: `VERSION COMMIT`, the build record `scripts/release.sh`
   reads the tag and commit from
 
-A release takes two scripted steps:
+A release takes these steps:
 
 ```bash
 scripts/build.sh --next       # or vX.Y.Z; works offline
+$release-summary              # in Codex: write output/release-notes.md (see below)
 scripts/release.sh draft
 ```
 
 `scripts/release.sh draft` refuses a snapshot build. It verifies `output/`,
 retests, creates and pushes the tag `v` + VERSION, creates a draft release and
 uploads both assets. Rerun it to retry a failed step. It needs GitHub CLI
-(`gh`) authentication and `main` to match GitHub. At the end it prints the
-notes GitHub generated for the draft and the next steps: write the release
-notes with the `release-summary` skill, which puts them in
-`output/release-notes.md`, paste them into the draft, and publish the draft
-on GitHub.
+(`gh`) authentication and `main` to match GitHub.
+
+The draft gets its notes from `output/release-notes.md` (an empty file is an
+error). Without that file, GitHub generates them; write the file and rerun
+`scripts/release.sh draft` to replace them, also on a draft that already
+exists. At the end it prints the draft's notes and the next steps: check
+the draft and publish it on GitHub.
 
 ### Release notes
 
@@ -71,5 +74,5 @@ follow that file) after `scripts/build.sh`, which replaces `output/`. It
 compares `HEAD` with the last published GitHub release (or a base tag you
 give it) and writes `output/release-notes.md` with three sections:
 Incompatible Changes, Highlights and Bug Fixes. It changes no tracked file
-and leaves the GitHub release alone. Review the notes before you paste them
-into the draft.
+and leaves the GitHub release alone. Review the notes before
+`scripts/release.sh draft` puts them into the draft.
