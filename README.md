@@ -104,7 +104,7 @@ non-executable `*.sh` file (run via `bash`).
 - Anything else **fails**: another non-zero exit status, or any stderr output,
   even with status 0. knockout.sh then prints the test's stdout, stderr and status.
 - Stdout is free for logging; it is captured and shown on failure (or always
-  with `--verbose`). If the first stdout line starts with `# `, the rest of that line
+  with `-vv`). If the first stdout line starts with `# `, the rest of that line
   is shown as the test description.
 
 ### Where tests live
@@ -183,7 +183,7 @@ To run many cases in one process in any language, use a
 knockout.sh                    # = knockout.sh run: run the test dir in the cwd
 knockout.sh [run] [OPTIONS] [PATH...]   # run test dirs and test files
 knockout.sh discover [OPTIONS]          # run all test dirs below the cwd
-# OPTIONS: [-v|--verbose] [-s|--single-test-progress] [-k|--keep-tmp] [--tap-report <file>] [--junit-report <file>]
+# OPTIONS: [-v|-vv|-vvv|--verbose] [-k|--keep-tmp] [--tap-report <file>] [--junit-report <file>]
 knockout.sh --version          # print the version (also -V)
 knockout.sh --help             # print the usage (also -h)
 knockout.sh fn-suite           # print the bash t_* suite handler
@@ -208,10 +208,14 @@ knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python u
   directories are skipped.
 - Executable files run directly. Non-executable `*.sh` files run via `bash`.
   Anything else is a fatal error.
-- `-s`/`--single-test-progress` prints one progress line per test (with its time
-  and description) instead of one line per file.
-- `-v`/`--verbose` passes test stdout and stderr through (and implies `-s`). `-k`/`--keep-tmp` keeps the
-  `.out`/`.err`/`.status` files of each test for inspection.
+- `-v`/`--verbose` is a verbosity level and can be repeated (`--verbose` counts like `-v`):
+  - `-v` prints one progress line per test (with its time and description)
+    instead of one line per file.
+  - `-vv` also passes test stdout and stderr through.
+  - `-vvv` also runs the `t_*` functions of Bash suites (forked and turbo) with
+    `set -x`. The trace goes to knockout.sh's stderr, not to the test's stderr,
+    so it doesn't fail the test.
+- `-k`/`--keep-tmp` keeps the `.out`/`.err`/`.status` files of each test for inspection.
 - A failed test's error report includes a `rerun:` line, the shell command that
   runs just that test (e.g. `rerun: bash test/x.suite.sh add a\ b 2`).
 - Exit status: 0 when all tests passed or were skipped, 1 when a test failed or
@@ -240,7 +244,7 @@ examples/example.suite.sh  .s  0.019s
 2 tests: 1 passed, 0 failed, 1 skipped, 0 not run, 0 suite errors  0.921s
 ```
 
-With `-s`/`--single-test-progress`, one line per test:
+With `-v`/`--verbose`, one line per test:
 
 ```
 1/3 test/knockout-test.sh  0.833s
@@ -383,7 +387,7 @@ cd "$(dirname "$0")/.." && exec knockout.sh python3-unittest discover -s tests -
 
 It changes to the project root and runs the same discovery as
 `python3 -m unittest discover -s tests -t .` there. `knockout.sh` then runs each test as
-its own case (shown with `-s`):
+its own case (shown with `-v`):
 
 ```
 1/3 examples/python/knockout-tests/unittest.worker.suite.sh::tests.test_calc.CalcTest.test_add  0.004s  -- adds two numbers

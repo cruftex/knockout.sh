@@ -78,7 +78,7 @@ export KNOCKOUT_VERSION
 #
 #   Marks: "." passed, "F" failed, "s" skipped, "-" not run, "E" suite error.
 #   Error reports of a file's tests are printed after its line is complete.
-# - With -s/--single-test-progress (implied by --verbose): one line per test as it finishes.
+# - With -v/--verbose: one line per test as it finishes.
 #
 #     1/3 ./test_basic  0.012s
 #     2/3 ./test_math.suite::add (1 2)  0.000s
@@ -107,8 +107,12 @@ export KNOCKOUT_VERSION
 #   (listing, worker setup or worker protocol).
 #
 # Optional parameters:
-# - -v, --verbose : pass test stdout/stderr through in addition to capturing
-# - -s, --single-test-progress : one progress line per test instead of one line per file
+# - -v, --verbose : repeatable verbosity level
+#     -v   : one progress line per test instead of one line per file
+#     -vv  : also pass test stdout/stderr through in addition to capturing
+#     -vvv : also trace the t_* functions of bash fn-suites (forked and turbo) with
+#            set -x; the trace goes to the runner's stderr, not to the test's stderr
+#   --verbose may be repeated like -v.
 # - -k, --keep-tmp : keep temporary directory after execution
 # - --tap-report <file> : write a TAP version 13 report (ok/not ok per test, "# SKIP",
 #   suite errors as "not ok", plan line "1..N" at the end)
@@ -192,6 +196,7 @@ export KNOCKOUT_VERSION
 #   forked tests; progress lines and timing are identical in format.
 # - If sourcing fails (non-zero status or stderr output), that is a failure of
 #   the suite file and its tests are reported as not run.
+# - With -vvv, each test function runs with set -x, traced like forked fn-suite cases.
 #
 # Worker testsuites:
 # - Files named "*.worker.suite" or containing ".worker.suite." are testsuites in any
@@ -211,7 +216,7 @@ export KNOCKOUT_VERSION
 #   error report are evaluated from these files exactly as for forked tests.
 # - Optionally the worker writes PREFIX.loc ("FILE<TAB>LINE") for a test; it
 #   overrides the location from the listing.
-# - With --verbose, the captured stdout/stderr is printed after each test report.
+# - With -vv, the captured stdout/stderr is printed after each test report.
 # - No "#!worker" line: the suite file fails and its tests are reported as not run.
 #   Worker exits early, exits non-zero, or reports an unexpected line: the suite
 #   file fails and unreported tests are reported as not run.
@@ -294,6 +299,8 @@ export KNOCKOUT_VERSION
 #     * The first remaining argument is the test name (without prefix)
 #     * Call the corresponding test function (prefix + name)
 #     * Pass all remaining arguments verbatim to the test function
+#     * If KNOCKOUT_XTRACE_FD is set (by knockout.sh -vvv), set BASH_XTRACEFD to it
+#       and enable set -x just before calling the test function
 #
 # - Test functions should emit a compact one-line description as their
 #   FIRST line of output, starting with "# "
@@ -373,6 +380,7 @@ testsuite_main() {
     exit 1
   fi
 
+  if [[ -n "${KNOCKOUT_XTRACE_FD:-}" ]]; then BASH_XTRACEFD="$KNOCKOUT_XTRACE_FD"; set -x; fi
   "$fn" "$@"
 }
 FN_SUITE
@@ -593,7 +601,7 @@ knockout_version() {
 usage() {
   printf 'usage: %s [run] [OPTIONS] [PATH...]   # PATH: test dir or test file; default: the test dir in cwd\n' "${0##*/}"
   printf '       %s discover [OPTIONS]          # all test dirs below cwd\n' "${0##*/}"
-  printf '       OPTIONS: [-v|--verbose] [-s|--single-test-progress] [-k|--keep-tmp] [--tap-report <file>] [--junit-report <file>]\n'
+  printf '       OPTIONS: [-v|-vv|-vvv|--verbose] [-k|--keep-tmp] [--tap-report <file>] [--junit-report <file>]\n'
   printf '       %s --version | -V   # print the version\n' "${0##*/}"
   printf '       %s --help | -h      # print this help\n' "${0##*/}"
   printf '       %s fn-suite   # print t_* suite handler; use: source <(knockout.sh fn-suite)\n' "${0##*/}"
@@ -624,8 +632,8 @@ discover_test_dirs() {
     | sed 's#^\./##' | LC_ALL=C sort -u
 }
 
-V_PASS=0
-SINGLE_TEST_PROGRESS=0
+# Verbosity level: count of -v/--verbose (see "Optional parameters").
+VERBOSE=0
 # 1 while a compact progress line (one per file) is open, see phase_R.
 PROGRESS_LINE_OPEN=0
 KEEP_TMP=0
@@ -657,6 +665,13 @@ init_run() {
   COUNT_PASS=0 COUNT_FAIL=0 COUNT_SKIP=0 COUNT_NOTRUN=0 COUNT_SUITEERR=0
   REPORT_N=0
   RUN_T0="$EPOCHREALTIME"
+  # -vvv: fn-suite cases trace to a copy of the runner's stderr; nested runs don't inherit it.
+  if [[ "$VERBOSE" -ge 3 ]]; then
+    exec {KO_XTRACE_FD}>&2
+    export KNOCKOUT_XTRACE_FD="$KO_XTRACE_FD"
+  else
+    unset KNOCKOUT_XTRACE_FD
+  fi
   if [[ -n "$TAP_FILE" ]]; then
     printf 'TAP version 13\n' >"$TAP_FILE"
   fi
@@ -1006,13 +1021,13 @@ run_once_capture() {
 
   set +e
   if [[ -x "$file" ]]; then
-    if [[ "$V_PASS" -eq 1 ]]; then
+    if [[ "$VERBOSE" -ge 2 ]]; then
       "$file" "$@" > >(tee "$out_file") 2> >(tee "$err_file" >&2)
     else
       "$file" "$@" >"$out_file" 2>"$err_file"
     fi
   else
-    if [[ "$V_PASS" -eq 1 ]]; then
+    if [[ "$VERBOSE" -ge 2 ]]; then
       bash "$file" "$@" > >(tee "$out_file") 2> >(tee "$err_file" >&2)
     else
       bash "$file" "$@" >"$out_file" 2>"$err_file"
@@ -1039,11 +1054,11 @@ run_once_capture() {
   print_progress "$phase" "$idx" "$total" "$designation" "$RUN_DT" "$RUN_DESC" "$mark"
 }
 
-# One progress line per test, with -s/--single-test-progress only; phase L prints
+# One progress line per test, with -v/--verbose only; phase L prints
 # nothing. Compact marks come from record_result.
 print_progress() {
   # $1 phase, $2 idx, $3 total, $4 designation, $5 seconds, $6 description, [$7 SKIP]
-  [[ "$SINGLE_TEST_PROGRESS" -eq 1 && "$1" != L ]] || return 0
+  [[ "$VERBOSE" -ge 1 && "$1" != L ]] || return 0
   local mark="${7:+  $7}"
   if [[ -n "$6" ]]; then
     printf '%d/%d %s  %ss%s  -- %s\n' "$2" "$3" "$4" "$5" "$mark" "$6"
@@ -1236,7 +1251,7 @@ run_suite() {
   done <"$suite_lines"
 }
 
-# Worker for turbo suites. Runs as: bash -c "$TURBO_WORKER" ko-turbo SUITE CASES TMPDIR V_PASS SRCBASE
+# Worker for turbo suites. Runs as: bash -c "$TURBO_WORKER" ko-turbo SUITE CASES TMPDIR VPASS SRCBASE
 # Reads cases (NUL separated: idx base argc args...) from fd 5, reports on fd 3:
 #   "SOURCED" once after a clean source, then "idx seconds" per finished case.
 read -r -d '' TURBO_WORKER <<'WORKER' || true
@@ -1250,6 +1265,10 @@ set +euo pipefail
 trap - ERR EXIT
 [[ "$__ko_rc" -eq 0 && ! -s "$__ko_src.err" ]] || exit "$(( __ko_rc ? __ko_rc : 1 ))"
 printf 'SOURCED\n' >&3
+# -vvv: trace the test function to the runner's stderr, like testsuite_main.
+__ko_xtrace() {
+  if [[ -n "${KNOCKOUT_XTRACE_FD:-}" ]]; then BASH_XTRACEFD="$KNOCKOUT_XTRACE_FD"; set -x; fi
+}
 
 
 exec 5<"$__ko_cases"
@@ -1275,10 +1294,10 @@ while IFS= read -r -d '' -u 5 __ko_idx && IFS= read -r -d '' -u 5 __ko_base \
   __ko_t0=$EPOCHREALTIME
   if (( ${#__ko_args[@]} )) && declare -F "$__ko_fn" >/dev/null; then
     if [[ "$__ko_vpass" -eq 1 ]]; then
-      ( exec 3>&- 5<&-; eval "$__ko_opts"; eval "$__ko_shopts"; "$__ko_fn" "${__ko_args[@]:1}" ) \
+      ( exec 3>&- 5<&-; eval "$__ko_opts"; eval "$__ko_shopts"; __ko_xtrace; "$__ko_fn" "${__ko_args[@]:1}" ) \
         </dev/null > >(tee "$__ko_out") 2> >(tee "$__ko_err" >&2)
     else
-      ( exec 3>&- 5<&-; eval "$__ko_opts"; eval "$__ko_shopts"; "$__ko_fn" "${__ko_args[@]:1}" ) \
+      ( exec 3>&- 5<&-; eval "$__ko_opts"; eval "$__ko_shopts"; __ko_xtrace; "$__ko_fn" "${__ko_args[@]:1}" ) \
         </dev/null >"$__ko_out" 2>"$__ko_err"
     fi
     __ko_st=$?
@@ -1327,7 +1346,7 @@ run_turbo_suite() {
 
   exec 4>&1
   read_worker_reports SOURCED 0 < <(
-    bash -c "$TURBO_WORKER" ko-turbo "$suite" "$cases" "$TMPDIR" "$V_PASS" "$src" 3>&1 1>&4
+    bash -c "$TURBO_WORKER" ko-turbo "$suite" "$cases" "$TMPDIR" "$(( VERBOSE >= 2 ))" "$src" 3>&1 1>&4
     printf '%s\n' "$?" >"$wst"
   )
   wait "$!" || true
@@ -1349,7 +1368,7 @@ run_turbo_suite() {
 # Reads worker reports from stdin: the setup token once, then "INDEX SECONDS" per
 # finished case, in order. Per report: progress line and error report from the
 # case's .out/.err/.status files. $1 setup token, $2 1 = print captured output
-# (worker suites with --verbose). Uses REPORT_DESIGNATIONS and REPORT_BASES (by index).
+# (worker suites with -vv). Uses REPORT_DESIGNATIONS and REPORT_BASES (by index).
 # Sets REPORT_SETUP (1 once the token was read) and REPORT_BAD (unexpected line).
 REPORT_DESIGNATIONS=()
 REPORT_BASES=()
@@ -1472,7 +1491,7 @@ run_worker_suite() {
   local last="$idx"
   [[ "$last" -ge "$first" ]] || return 0
 
-  read_worker_reports '#!worker' "$V_PASS" < <(
+  read_worker_reports '#!worker' "$(( VERBOSE >= 2 ))" < <(
     rc=0
     if [[ -x "$suite" ]]; then
       KNOCKOUT_WORKER=1 "$suite" <"$cases" 2>"$werr" || rc=$?
@@ -1502,7 +1521,7 @@ run_worker_suite() {
 phase_R() {
   local f t0 dt
   for f in "${FILES[@]}"; do
-    if [[ "$SINGLE_TEST_PROGRESS" -eq 0 ]]; then
+    if [[ "$VERBOSE" -eq 0 ]]; then
       t0="$EPOCHREALTIME"
       printf '%s  ' "$f"
       [[ -z "${SUITE_LISTING_FAILED[$f]:-}" ]] || printf 'E'
@@ -1542,14 +1561,13 @@ OPT_SHIFT=0
 # Parse run options and record the number of consumed arguments in OPT_SHIFT.
 parse_options() {
   local opt tok val OPTIND=1
-  while getopts ":hksvV-:" opt; do
+  while getopts ":hkvV-:" opt; do
     case "$opt" in
       -)
         # Match the whole token so a long option cannot be part of a short option group.
         tok="${*:OPTIND-1:1}"
         case "$tok" in
-          --verbose) V_PASS=1 ;;
-          --single-test-progress) SINGLE_TEST_PROGRESS=1 ;;
+          --verbose) VERBOSE=$((VERBOSE + 1)) ;;
           --keep-tmp) KEEP_TMP=1 ;;
           --tap-report | --junit-report | --tap-report=* | --junit-report=*)
             if [[ "$tok" == *=* ]]; then
@@ -1575,14 +1593,11 @@ parse_options() {
         esac
         ;;
       k) KEEP_TMP=1 ;;
-      v) V_PASS=1 ;;
-      s) SINGLE_TEST_PROGRESS=1 ;;
+      v) VERBOSE=$((VERBOSE + 1)) ;;
       h | V) usage_error "-$opt must be used alone" ;;
       *) usage_error "unknown option: -$OPTARG" ;;
     esac
   done
-  # Passed-through test output would split a compact progress line.
-  [[ "$V_PASS" -eq 0 ]] || SINGLE_TEST_PROGRESS=1
   OPT_SHIFT=$((OPTIND - 1))
 }
 

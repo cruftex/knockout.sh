@@ -99,7 +99,7 @@ run_ko() {
 # Like run_ko, but in-process: init_run + run_paths of the sourced knockout in a
 # subshell (state isolation; die exits only the subshell). Mirrors main: strict
 # mode, own dir first on PATH, exit 1 on test errors. One progress line per test,
-# or compact progress with KO_COMPACT=1.
+# or compact progress with KO_COMPACT=1; KO_VERBOSE sets the -v level.
 run_unit() {
   local out_file="$1"
   local err_file="$2"
@@ -111,7 +111,7 @@ run_unit() {
   (
     set -euo pipefail
     PATH="$(dirname "$KO_UNDER_TEST"):$PATH"
-    SINGLE_TEST_PROGRESS=$(( ${KO_COMPACT:-0} ? 0 : 1 ))
+    VERBOSE=${KO_VERBOSE:-$(( ${KO_COMPACT:-0} ? 0 : 1 ))}
     init_run "$kt"
     run_paths "$@"
     [[ "$had_test_error" -eq 0 ]]
@@ -278,7 +278,7 @@ GIT
 set -euo pipefail
 printf 'gh %s\n' "$*" >>"$RELEASE_FIXTURE/log"
 case "$1 $2" in
-  'auth status') ;;
+  'auth status') printf '%s\n' '  - Token scopes: repo' ;;
   'api --hostname')
     if [[ -f $RELEASE_FIXTURE/published ]]; then
       printf 'false\ttrue\thttps://example.test/release\n'
@@ -390,6 +390,7 @@ GH
   assert_contains "$out" "Draft release v0.1.0: https://example.test/draft" || return
   assert_contains "$out" "generated notes for v0.1.0" "draft prints the generated notes" || return
   assert_contains "$out" "Next:" "draft prints the next steps" || return
+  assert_not_contains "$out" "Token scopes" || return
   "$repo/scripts/release.sh" draft >"$out" || return
   assert_contains "$out" "generated notes for v0.1.0" "a rerun prints the notes again" || return
   assert_contains "$out" "Next:" || return
@@ -550,7 +551,7 @@ SCRIPT
 }
 
 t_int_options_verbose_k_d() {
-  echo "# run PATH selects a test dir, -v/--verbose passes stdout through, -k keeps artifacts, --tap-report/--junit-report write reports"
+  echo "# run PATH selects a test dir, -v/--verbose one line per test, -vv passes stdout through, -k keeps artifacts, --tap-report/--junit-report write reports"
   local d t out err kept
   case_dir options; d="$CASE_DIR"
   mkdir -p "$d/tests"
@@ -565,8 +566,8 @@ printf 'visible stdout\n'
 SCRIPT
   make_executable "$t"
 
-  run_ko "$out" "$err" --verbose -k --tap-report "$d/r.tap" --junit-report "$d/r.xml" run "$d/tests"
-  assert_eq "0" "$KO_RC" "--verbose -k --tap-report --junit-report run PATH should pass" || return
+  run_ko "$out" "$err" -vv -k --tap-report "$d/r.tap" --junit-report "$d/r.xml" run "$d/tests"
+  assert_eq "0" "$KO_RC" "-vv -k --tap-report --junit-report run PATH should pass" || return
   assert_contains "$out" "1/1 $t" || return
   assert_contains "$out" "1 tests: 1 passed, 0 failed, 0 skipped, 0 not run, 0 suite errors  " || return
   assert_contains "$d/r.tap" "ok 1 - $t" || return
@@ -581,19 +582,19 @@ SCRIPT
   find "$kept" -name '*.status' -print -quit | grep -q . || { fail_msg "missing .status artifact"; return 1; }
   rm -rf "$kept"
 
-  run_ko "$out" "$err" run --verbose "$d/tests"
-  assert_eq "0" "$KO_RC" "run --verbose PATH should pass" || return
+  run_ko "$out" "$err" run --verbose --verbose "$d/tests"
+  assert_eq "0" "$KO_RC" "run --verbose --verbose PATH should pass" || return
   assert_contains "$out" "visible stdout" || return
   assert_file_empty "$err" || return
 
-  run_ko "$out" "$err" run -v "$d/tests"
-  assert_eq "0" "$KO_RC" "run -v PATH should pass" || return
+  run_ko "$out" "$err" -v run -v "$d/tests"
+  assert_eq "0" "$KO_RC" "-v run -v PATH should pass" || return
   assert_contains "$out" "visible stdout" || return
-  assert_contains "$out" "1/1 $t  " || { fail_msg "-v should imply single test progress"; return 1; }
+  assert_contains "$out" "1/1 $t  " || { fail_msg "-vv should print single test progress"; return 1; }
   assert_file_empty "$err" || return
 
   local flag
-  for flag in -s --single-test-progress; do
+  for flag in -v --verbose; do
     run_ko "$out" "$err" run "$flag" "$d/tests"
     assert_eq "0" "$KO_RC" "run $flag PATH should pass" || return
     assert_contains "$out" "1/1 $t  " || return
@@ -730,7 +731,7 @@ SCRIPT
   make_executable "$suite"
 
   # Minimal PATH without any installed knockout: runner must provide itself.
-  PATH="/usr/bin:/bin" run_ko "$out" "$err" -s run "$dir/tests"
+  PATH="/usr/bin:/bin" run_ko "$out" "$err" -v run "$dir/tests"
   assert_eq "0" "$KO_RC" "suite sourcing fn-suite should pass" || return
   assert_file_empty "$err" || return
   assert_contains "$out" "4/4" || return
@@ -813,7 +814,7 @@ t_int_project_mode_discovers_test_dirs() {
 
   here="$PWD"
   cd "$d/proj"
-  run_ko "$out" "$err" -s discover
+  run_ko "$out" "$err" -v discover
   cd "$here"
   assert_eq "0" "$KO_RC" "project mode should pass" || return
   assert_file_empty "$err" || return
@@ -890,6 +891,30 @@ BODY
   assert_not_contains "$d/f.err" "rerun: bash $d/s.suite.sh pass" || return
 }
 
+t_unit_vvv_traces_fn_suite_cases() {
+  echo "# -vvv traces fn-suite cases (forked and turbo) to the runner's stderr, not to the case's stderr"
+  local d f
+  case_dir vvv-trace; d="$CASE_DIR"
+  write_fn_suite "$d/s.suite.sh" <<'BODY'
+t_x() { echo "# traced"; echo hi-forked; }
+BODY
+  write_fn_suite "$d/s.turbo.suite.sh" <<'BODY'
+t_x() { echo "# traced"; echo hi-turbo; }
+BODY
+  KO_VERBOSE=3 run_unit "$d/out" "$d/err" "$d/s.suite.sh" "$d/s.turbo.suite.sh"
+  assert_eq "0" "$KO_RC" "traced cases should pass: the trace is not the case's stderr" || return
+  assert_contains "$d/err" "+ echo hi-forked" || return
+  assert_contains "$d/err" "+ echo hi-turbo" || return
+  assert_not_contains "$d/err" "compgen" "the listing is not traced" || return
+  assert_contains "$d/out" "2/2 $d/s.turbo.suite.sh::x" || return
+  KO_VERBOSE=2 run_unit "$d/out" "$d/err" "$d/s.suite.sh" "$d/s.turbo.suite.sh"
+  assert_eq "0" "$KO_RC" || return
+  assert_not_contains "$d/err" "+ echo" "-vv does not trace" || return
+  KNOCKOUT_XTRACE_FD=2 KO_VERBOSE=1 run_unit "$d/out" "$d/err" "$d/s.suite.sh" "$d/s.turbo.suite.sh"
+  assert_eq "0" "$KO_RC" "an inherited KNOCKOUT_XTRACE_FD is dropped without -vvv" || return
+  assert_not_contains "$d/err" "+ echo" || return
+}
+
 t_unit_turbo_isolates_cases() {
   echo "# turbo suite isolates cases in subshells"
   local d
@@ -940,7 +965,7 @@ $d/d.turbo.suite.sh  E--  Ns" "$(sed -E 's/  [0-9]+\.[0-9]{3}s$/  Ns/' "$d/out" 
   mkdir -p "$d/kt"
   (
     set -euo pipefail
-    SINGLE_TEST_PROGRESS=0
+    VERBOSE=0
     init_run "$d/kt"
     run_paths "$d/b.suite.sh"
   ) >"$d/all" 2>&1 </dev/null || true
@@ -1269,7 +1294,7 @@ run_unit_reports() {
     PATH="$(dirname "$KO_UNDER_TEST"):$PATH"
     TAP_FILE="$CASE_DIR/r.tap"
     JUNIT_FILE="$CASE_DIR/r.xml"
-    SINGLE_TEST_PROGRESS=1
+    VERBOSE=1
     init_run "$kt"
     run_paths "$@"
     finish_run
@@ -1366,15 +1391,17 @@ t_unit_junit_report() {
 }
 
 t_unit_report_options() {
-  echo "# --tap-report/--junit-report take a file (also --opt=file); --keep-tmp; -d, -j, -t are not options; a missing value is an error"
+  echo "# --tap-report/--junit-report take a file (also --opt=file); --keep-tmp; -v counts; -d, -j, -t, -s are not options; a missing value is an error"
   local got rc args
   got="$(parse_options --tap-report r.tap -k --junit-report r.xml run t 2>&1
     printf '%s|%s|%s|%s' "$TAP_FILE" "$JUNIT_FILE" "$KEEP_TMP" "$OPT_SHIFT")"
   assert_eq "r.tap|r.xml|1|5" "$got" "report files, -k and consumed argument count" || return
   got="$(parse_options --tap-report=a.tap --keep-tmp --junit-report=b.xml -v x 2>&1
-    printf '%s|%s|%s|%s|%s' "$TAP_FILE" "$JUNIT_FILE" "$KEEP_TMP" "$V_PASS" "$OPT_SHIFT")"
+    printf '%s|%s|%s|%s|%s' "$TAP_FILE" "$JUNIT_FILE" "$KEEP_TMP" "$VERBOSE" "$OPT_SHIFT")"
   assert_eq "a.tap|b.xml|1|1|4" "$got" "--option=value, --keep-tmp and -v" || return
-  for args in "-d x" "-j x" "-t x" "--junit-report" "--tap-report -k" "--junit-report= x" "--tap-report=" "-k--junit-report x" "--keep" "-h" "--help" "-V"; do
+  got="$(parse_options -vv --verbose -kv x 2>&1; printf '%s|%s' "$VERBOSE" "$OPT_SHIFT")"
+  assert_eq "4|3" "$got" "-v and --verbose add up to the verbosity level" || return
+  for args in "-d x" "-j x" "-t x" "--junit-report" "--tap-report -k" "--junit-report= x" "--tap-report=" "-k--junit-report x" "--keep" "-h" "--help" "-V" "-s" "--single-test-progress"; do
     rc=0
     # shellcheck disable=SC2086
     ( parse_options $args ) >/dev/null 2>&1 || rc=$?
@@ -1512,7 +1539,7 @@ t_int_commands() {
   local file_rc="$KO_RC"
   run_ko "$d/missing.out" "$d/missing.err" run nope
   local missing_rc="$KO_RC"
-  run_ko "$d/onefile.out" "$d/onefile.err" run -s knockout-tests/a.sh
+  run_ko "$d/onefile.out" "$d/onefile.err" run -v knockout-tests/a.sh
   local onefile_rc="$KO_RC"
   run_ko "$d/discpath.out" "$d/discpath.err" discover knockout-tests
   local discpath_rc="$KO_RC"
@@ -1611,10 +1638,10 @@ t_unit_description_and_progress() {
   assert_eq "" "$desc" || return
   extract_description_from_stdout "$d/nonl" desc
   assert_eq "no newline" "$desc" || return
-  assert_eq "2/10 f::x  0.012s  -- hi" "$(SINGLE_TEST_PROGRESS=1; print_progress S 2 10 f::x 0.012 hi)" || return
-  assert_eq "1/1 f  0.000s  SKIP" "$(SINGLE_TEST_PROGRESS=1; print_progress T 1 1 f 0.000 "" SKIP)" || return
-  assert_eq "" "$(SINGLE_TEST_PROGRESS=1; print_progress L 1 1 f 0.000 "")" "phase L prints no progress" || return
-  assert_eq "" "$(SINGLE_TEST_PROGRESS=0; print_progress S 1 1 f 0.000 "")" "compact mode prints no per-test line" || return
+  assert_eq "2/10 f::x  0.012s  -- hi" "$(VERBOSE=1; print_progress S 2 10 f::x 0.012 hi)" || return
+  assert_eq "1/1 f  0.000s  SKIP" "$(VERBOSE=1; print_progress T 1 1 f 0.000 "" SKIP)" || return
+  assert_eq "" "$(VERBOSE=1; print_progress L 1 1 f 0.000 "")" "phase L prints no progress" || return
+  assert_eq "" "$(VERBOSE=0; print_progress S 1 1 f 0.000 "")" "compact mode prints no per-test line" || return
 }
 
 t_unit_testsuite_output_helpers() {

@@ -108,7 +108,7 @@ print_draft_and_next_steps() {
 draft_release() (
   local tag="$1" commit="$2" directory="$3"
   local repo='github.com/cruftex/knockout.sh' tag_ref="refs/tags/$1"
-  local current remote_tag local_tag= fetch_url push_url staging
+  local current remote_tag local_tag= fetch_url push_url staging auth_status
   local existing is_draft has_assets draft_url=
 
   current="$(clean_main_commit)"
@@ -128,8 +128,8 @@ draft_release() (
     local_tag="$(git rev-parse "${tag_ref}^{}")"
     [[ $local_tag == "$commit" ]] || die "Local tag $tag points to a different object."
   fi
-  gh auth status --hostname github.com ||
-    die 'Authenticate GitHub CLI for github.com before releasing.'
+  auth_status="$(gh auth status --hostname github.com 2>&1)" ||
+    { printf '%s\n' "$auth_status" >&2; die 'Authenticate GitHub CLI for github.com before releasing.'; }
 
   existing="$(existing_github_release "$tag")"
   if [[ -n $existing ]]; then
@@ -156,7 +156,7 @@ draft_release() (
 
   if [[ -z $draft_url ]]; then
     draft_url="$(gh release create "$tag" --repo "$repo" --verify-tag --draft \
-      --title "knockout.sh $tag" --generate-notes)" ||
+      --title "$tag" --generate-notes)" ||
       die 'Draft creation failed. Rerun the same command to reuse the pushed tag.'
   fi
   # --clobber replaces assets left over from a failed upload.

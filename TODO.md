@@ -24,3 +24,5 @@
 - [ ] `discover` leaks `find` errors for unreadable directories: `discover_test_dirs` in
   `bin/knockout.sh` lets `find` write `Permission denied` to stderr (seen when run in `/tmp`).
   Decide: skip unreadable dirs silently, or report them as one clear line; add a test.
+- [ ] `-vv` (formerly `-v`) also passes the phase L listing output through (`#!testsuite`, `#@`
+  lines, test names). Probably only the output of the cases should be passed through.

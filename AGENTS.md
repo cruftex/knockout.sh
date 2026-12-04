@@ -46,12 +46,12 @@ follow them unless the user decides otherwise.
 | `knockout.sh` = `knockout.sh run` | runs the cwd's test dir: `knockout-tests/` in it and `.` if marked; else a one-line error (make style) |
 | `knockout.sh run PATH…` | runs the given test dirs (non-recursive) and test files in order |
 | `knockout.sh discover` | runs all test dirs below the cwd (hidden dirs skipped, sorted) |
-| Options (before paths) | `-v`/`--verbose` pass-through (implies `-s`), `-s`/`--single-test-progress` one line per test, `-k`/`--keep-tmp` keep tmpdir, `--tap-report`/`--junit-report <file>` (or `=<file>`) reports; `-j` is reserved for parallel jobs |
+| Options (before paths) | `-v`/`--verbose` repeatable: `-v` one line per test, `-vv` + stdout/stderr pass-through, `-vvv` + `set -x` for fn-suite cases (trace to the runner's stderr via `KNOCKOUT_XTRACE_FD`); `-k`/`--keep-tmp` keep tmpdir, `--tap-report`/`--junit-report <file>` (or `=<file>`) reports; `-j` is reserved for parallel jobs |
 | `knockout.sh --version` (`-V`) | prints the resolved Git version or the version stamped into the installed copy |
 | `knockout.sh --help` (`-h`) | usage on stdout, exit 0; both must be used alone |
 | Exit status | 0 passed/skipped, 1 a test failed or did not run, 2 knockout.sh could not run (usage error, no test dir, `die`) |
 | Usage errors | one line on stderr: `knockout.sh: MESSAGE (see knockout.sh --help)`, no usage dump |
-| Progress | default: one line per file, `FILE  MARKS  TIME` (`.` `F` `s` `-` `E`), error reports after the line, no listing lines; `-s`: `N/TOTAL DESIGNATION  TIME [SKIP] [-- DESC]` |
+| Progress | default: one line per file, `FILE  MARKS  TIME` (`.` `F` `s` `-` `E`), error reports after the line, no listing lines; `-v`: `N/TOTAL DESIGNATION  TIME [SKIP] [-- DESC]` |
 | Failed tests | error report has a `rerun:` line with the shell command that runs just that test |
 | `knockout_version` | prints the same version for Bash callers that source the runner |
 
