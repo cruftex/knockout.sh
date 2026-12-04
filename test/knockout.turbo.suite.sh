@@ -1015,8 +1015,26 @@ y" "$listing" "listing should expand the provider rows" || return
   assert_eq "$(normalize_run "$d/f.err")" "$(normalize_run "$d/t.err")" "turbo error report should match forked" || return
 }
 
+t_unit_fn_suite_data_provider_empty_tab_field() {
+  echo "# an empty TAB field of a provider line is an empty argument (forked and turbo)"
+  local d body
+  case_dir data-provider-empty; d="$CASE_DIR"
+  read -r -d '' body <<'BODY' || true
+t_x() { echo "# x $#"; [[ $# == 3 && "$1" == e && -z "$2" && "$3" == z ]] || { echo "args: $*" >&2; return 1; }; }
+d_x() { printf '%s\n' $'e\t\tz'; }
+BODY
+  write_fn_suite "$d/s.suite.sh" <<<"$body"
+  write_fn_suite "$d/s.turbo.suite.sh" <<<"$body"
+  run_unit "$d/f.out" "$d/f.err" "$d/s.suite.sh"
+  assert_eq "0" "$KO_RC" "the empty field should reach the test" || return
+  assert_contains "$d/f.out" "1/1 $d/s.suite.sh::x::e::::z  " || return
+  run_unit "$d/t.out" "$d/t.err" "$d/s.turbo.suite.sh"
+  assert_eq "0" "$KO_RC" "turbo should pass the empty field too" || return
+  assert_eq "$(normalize_run "$d/f.out")" "$(normalize_run "$d/t.out")" "turbo stdout should match forked" || return
+}
+
 t_unit_fn_suite_data_provider_errors() {
-  echo "# a d_NAME provider that fails, prints no case, or has no t_NAME fails the listing"
+  echo "# a d_NAME provider that fails, prints no case, varies its argument count, prints an unparsable line, or has no t_NAME fails the listing"
   local d name
   case_dir data-provider-errors; d="$CASE_DIR"
   write_fn_suite "$d/empty.suite.sh" <<'BODY'
@@ -1031,7 +1049,19 @@ BODY
 t_ok() { :; }
 d_z() { echo q; }
 BODY
-  for name in empty failing orphan; do
+  write_fn_suite "$d/arity.suite.sh" <<'BODY'
+t_a() { :; }
+d_a() { printf '%s\n' one 'two words'; }
+BODY
+  write_fn_suite "$d/unparsable.suite.sh" <<'BODY'
+t_u() { :; }
+d_u() { echo ok; echo "'open"; }
+BODY
+  write_fn_suite "$d/tabs.suite.sh" <<'BODY'
+t_t() { :; }
+d_t() { printf '%s\n' $'a\tb' $'a\t\tb'; }
+BODY
+  for name in empty failing orphan arity unparsable tabs; do
     KO_COMPACT=1 run_unit "$d/$name.out" "$d/$name.err" "$d/$name.suite.sh"
     assert_eq "1" "$KO_RC" "$name provider should fail the run" || return
     assert_contains "$d/$name.out" "$d/$name.suite.sh  E  " || return
@@ -1039,6 +1069,9 @@ BODY
   assert_contains "$d/empty.err" "Error: data provider d_e printed no case" || return
   assert_contains "$d/failing.err" "Error: data provider d_f failed with status 1" || return
   assert_contains "$d/orphan.err" "Error: data provider d_z has no test function t_z" || return
+  assert_contains "$d/arity.err" "Error: data provider d_a: line 2 has 2 arguments, line 1 has 1: two words" || return
+  assert_contains "$d/unparsable.err" "Error: data provider d_u: line 2 cannot be parsed: 'open" || return
+  assert_contains "$d/tabs.err" "Error: data provider d_t: line 2 has 3 arguments, line 1 has 2" || return
 }
 
 t_unit_select_cases() {
@@ -1560,7 +1593,7 @@ t_unit_rerun_hint() {
   case_dir rerun-hint; d="$CASE_DIR"
   write_fn_suite "$d/s.suite.sh" <<'BODY'
 t_x() { echo "# x $*"; [[ "$1" == ok ]]; }
-d_x() { printf '%s\n' ok $'a b\t1' $'a b\t2'; }
+d_x() { printf '%s\n' $'ok\t0' $'a b\t1' $'a b\t2'; }
 BODY
   printf 'exit 0\n' >"$d/pass.sh"
 
@@ -1894,6 +1927,21 @@ t_unit_parse_suite_line() {
   assert_eq "3|tabbed|three words|four" "${#PARSED_ARGS[@]}|${PARSED_ARGS[0]}|${PARSED_ARGS[1]}|${PARSED_ARGS[2]}" || return
   parse_suite_line $'alpha "two words" \'single\' x'
   assert_eq "4|alpha|two words|single|x" "${#PARSED_ARGS[@]}|${PARSED_ARGS[0]}|${PARSED_ARGS[1]}|${PARSED_ARGS[2]}|${PARSED_ARGS[3]}" || return
+}
+
+t_unit_parse_suite_line_tab_fields() {
+  echo "# a TAB line gives one argument per field, verbatim: empty fields stay, nothing is globbed"
+  local d j line expected
+  case_dir parse-tabs; d="$CASE_DIR"
+  touch "$d/a-file"
+  cd "$d"
+  for line in $'x\t\ty|3:x||y|' $'x\t|2:x||' $'\tx|2:|x|' $'\t\t|3:|||' $'x\t*|2:x|*|' $'x\t?-file|2:x|?-file|' \
+      $'x\ta b|2:x|a b|'; do
+    expected="${line#*|}"
+    parse_suite_line "${line%%|*}"
+    printf -v j '%s|' "${PARSED_ARGS[@]}"
+    assert_eq "$expected" "${#PARSED_ARGS[@]}:$j" "fields of $(printf '%q' "${line%%|*}")" || return
+  done
 }
 
 t_unit_case_designation() {

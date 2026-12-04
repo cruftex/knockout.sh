@@ -291,7 +291,8 @@ works. Run without arguments, a suite must exit with status **88**, print
 `#!testsuite` as its first stdout line and write nothing to stderr. Each
 following line is one test invocation of the same file:
 
-- lines containing TABs are split on TABs,
+- lines containing TABs are split on each TAB, every field verbatim (empty
+  fields included, no quoting or globbing),
 - otherwise they are parsed as Bash words (quoting allowed),
 - `# ` description lines and blank lines are ignored.
 
@@ -378,7 +379,10 @@ d_sum() {
 Select a row or a dimension with its designation, e.g.
 `knockout.sh run examples/data-driven.suite.sh::sum::sum_awk`. A provider that fails or
 prints nothing, and a `d_*` function without a matching `t_*`, fails the
-listing. See `examples/data-driven.suite.sh`.
+listing. So do lines of one provider that split into different numbers of
+arguments, or that cannot be parsed: a value with spaces must be quoted, e.g.
+`printf '%q\n' empty 'two entries'`, else it silently becomes two arguments.
+See `examples/data-driven.suite.sh`.
 
 ### Turbo suites
 

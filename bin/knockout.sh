@@ -67,7 +67,8 @@ export KNOCKOUT_VERSION
 #   "#!testsuite") is a failure; the error hints to rename it.
 # - Each following stdout line defines one test invocation.
 # - Argument parsing:
-#     * lines containing TABs are split on TABs
+#     * lines containing TABs are split on each TAB: every field is one
+#       argument as is, empty fields included (no quoting, no globbing)
 #     * otherwise parsed as normal bash words (with quoting)
 # - Description lines ("# ") are ignored for testsuite generators.
 # - Location lines: "#@ FILE:LINE" gives the source location of the next test line
@@ -309,6 +310,12 @@ export KNOCKOUT_VERSION
 #       - A provider that fails (non-zero status) or prints no line, and a
 #         "d_" function without a test function, is an error on stderr: the
 #         listing fails.
+#       - All lines of one provider must give the same number of arguments,
+#         split as the runner splits them (on TABs if the line has one, else
+#         as Bash words). A line with another count, or one that cannot be
+#         parsed, is an error on stderr naming the provider, the line number
+#         and the line: the listing fails. Hint: quote values with spaces,
+#         e.g. printf '%q %q\n' "$a" "$b".
 #       - The list is prepared using exactly ONE awk invocation
 #     * Exit with status code 88
 #
@@ -365,8 +372,8 @@ testsuite_main() {
   # If executed without args: print testsuite listing and exit 88.
   if (( $# == 0 )); then
     echo "#!testsuite"
-    local -a __ko_list __ko_rows __ko_ds
-    local __ko_i __ko_loc __ko_name __ko_row __ko_d __ko_rc
+    local -a __ko_list __ko_rows __ko_ds __ko_w
+    local __ko_i __ko_j __ko_n __ko_c __ko_u __ko_err __ko_loc __ko_name __ko_row __ko_d __ko_rc
     # extdebug: declare -F NAME... prints "NAME LINE FILE" (the definition).
     # __ko_list: pairs of "#@ FILE:LINE" and test name.
     mapfile -t __ko_list < <(
@@ -401,6 +408,35 @@ testsuite_main() {
       fi
       if (( ${#__ko_rows[@]} == 0 )); then
         echo "Error: data provider d_$__ko_name printed no case" >&2
+        continue
+      fi
+      # Every line must split into as many arguments as the first one, as the
+      # runner splits it: a value with unquoted spaces would shift the columns.
+      __ko_err="" __ko_n=-1 __ko_u=""
+      [[ $- != *u* ]] || __ko_u=1
+      for (( __ko_j = 0; __ko_j < ${#__ko_rows[@]}; __ko_j++ )); do
+        __ko_row="${__ko_rows[__ko_j]}"
+        if [[ "$__ko_row" == *$'\t'* ]]; then
+          # One argument per TAB-separated field, empty ones included.
+          __ko_d="${__ko_row//[!$'\t']/}"
+          __ko_c=$(( ${#__ko_d} + 1 ))
+        else
+          set +u
+          if ! eval "__ko_w=($__ko_row)" 2>/dev/null; then
+            __ko_err="line $(( __ko_j + 1 )) cannot be parsed: $__ko_row"
+          fi
+          [[ -z "$__ko_u" ]] || set -u
+          [[ -z "$__ko_err" ]] || break
+          __ko_c=${#__ko_w[@]}
+        fi
+        (( __ko_n >= 0 )) || __ko_n=$__ko_c
+        if (( __ko_c != __ko_n )); then
+          __ko_err="line $(( __ko_j + 1 )) has $__ko_c arguments, line 1 has $__ko_n: $__ko_row (quote values with spaces)"
+          break
+        fi
+      done
+      if [[ -n "$__ko_err" ]]; then
+        echo "Error: data provider d_$__ko_name: $__ko_err" >&2
         continue
       fi
       for __ko_row in "${__ko_rows[@]}"; do
@@ -1017,9 +1053,12 @@ parse_suite_line() {
   PARSED_ARGS=()
 
   if [[ "$line" == *$'\t'* ]]; then
-    local IFS=$'\t'
-    # shellcheck disable=SC2206
-    PARSED_ARGS=($line)
+    # Each TAB ends a field, so empty fields stay arguments; nothing is globbed.
+    while [[ "$line" == *$'\t'* ]]; do
+      PARSED_ARGS+=("${line%%$'\t'*}")
+      line="${line#*$'\t'}"
+    done
+    PARSED_ARGS+=("$line")
     return 0
   fi
 
