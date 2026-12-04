@@ -175,9 +175,9 @@ esac
 ```
 
 ```
-[S 2/4] t/math.suite.sh::add (1 2 3)  0.002s
-[S 3/4] t/math.suite.sh::add (2 2 4)  0.003s
-[S 4/4] t/math.suite.sh::add (-1 1 0)  0.002s
+[S 2/4] t/math.suite.sh::add::1::2::3  0.002s
+[S 3/4] t/math.suite.sh::add::2::2::4  0.003s
+[S 4/4] t/math.suite.sh::add::-1::1::0  0.002s
 ```
 
 The built-in `fn-suite` handler takes a data provider: `d_add` prints the

@@ -7,6 +7,9 @@ follow them unless the user decides otherwise.
 
 - If there are findings unreleated to the current objective, add it to
   TODO.md
+- When proposing a change, always give a verdict: is it better or worse than today, and why.
+  Flag any compatibility issue (existing suites, documented usage, CLI, output formats, reports)
+  explicitly, even when the answer is "none".
 
 ## Source of truth
 
@@ -28,8 +31,9 @@ follow them unless the user decides otherwise.
   that suites need is emitted by knockout.sh itself (`knockout.sh fn-suite`).
 - **The first positional argument is a command** (`run`, the default, `discover`, `fn-suite` and
   `python3-unittest`); anything else is an error. Tests are selected by `run PATH…` (test dirs or
-  test files, options before or after paths, `--` ends them) or by `discover`. A single case is run by calling its suite
-  directly.
+  test files, options before or after paths, `--` ends them) or by `discover`. Suite cases are
+  selected by designation, `run FILE::NAME[::ARG…]`; a single case can also be run by calling its
+  suite directly.
 
 ## Conventions
 
@@ -53,7 +57,9 @@ follow them unless the user decides otherwise.
 | Exit status | 0 passed/skipped, 1 a test failed or did not run, 2 knockout.sh could not run (usage error, no test dir, `die`) |
 | Usage errors | one line on stderr: `knockout.sh: MESSAGE (see knockout.sh --help)`, no usage dump |
 | Progress | default: one line per file, `FILE  MARKS  TIME` (`.` `F` `s` `-` `E`), error reports after the line, no listing lines; `-v`: `N/TOTAL DESIGNATION  TIME [SKIP] [-- DESC]` |
-| Failed tests | error report has a `rerun:` line with the shell command that runs just that test |
+| Designation | `FILE` or `FILE::NAME::ARG…`; terminal output prints it as one pasteable shell word (`shell_word`: as is, `'…'` when needed, `%q` for control characters); TAP/JUnit use it unquoted, format-escaped |
+| `run FILE::NAME[::ARG…]` | selects suite cases whose designation equals it or continues with `::`; no match or no testsuite is a die |
+| Failed tests | one line before the summary, on stderr: `Hint: you can rerun a single test with: COMMAND run DESIGNATION` (first failed test only; COMMAND is `knockout.sh` if PATH finds the running copy, else its invoked path) |
 | `knockout_version` | prints the same version for Bash callers that source the runner |
 
 ## Shell rules (from the prompt, project wide)
@@ -78,6 +84,8 @@ follow them unless the user decides otherwise.
 - Phase L lists all suites first, so the total is known up front. Phase R runs everything in argument
   order with one shared counter.
 - Suite cases get `/dev/null` as stdin (forked and turbo alike).
+- PATH only gains a private dir holding just a `knockout.sh` link to the running copy (in knockout's
+  temp dir); never the runner's own directory, which may hold other programs.
 - Turbo suites must report exactly like forked ones. Only the speed may differ.
 - `bin/knockout.sh` is sourceable: when sourced it only defines functions and defaults; `main` runs only
   when executed.

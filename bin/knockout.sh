@@ -22,6 +22,12 @@ export KNOCKOUT_VERSION
 #   If there is none, print "knockout.sh: Run failed, no test directory here
 #   (Either in knockout-tests/ or .knockout-tests marker). Stop." (one line) to
 #   stderr and exit 2, without usage.
+#   A PATH that is not an existing path and contains "::" selects cases of the
+#   testsuite before the first "::": those whose designation equals it or
+#   starts with it followed by "::" (e.g. FILE::NAME selects all cases of NAME).
+#   The suite is listed as usual; only selected cases run and are counted.
+#   A selector that matches no case, or whose file is not a testsuite, is a
+#   fatal error ("die").
 # - discover: run all test directories found below the current directory
 #   (project mode); takes the run options, no PATH.
 # - fn-suite: print the bash t_* testsuite handler (see below).
@@ -81,25 +87,29 @@ export KNOCKOUT_VERSION
 # - With -v/--verbose: one line per test as it finishes.
 #
 #     1/3 ./test_basic  0.012s
-#     2/3 ./test_math.suite::add (1 2)  0.000s
-#     3/3 ./test_math.suite::div (4 2)  0.000s  -- division works
+#     2/3 ./test_math.suite::add::1::2  0.000s
+#     3/3 ./test_math.suite::div::4::2  0.000s  -- division works
 #
 #   Format: CURRENT/TOTAL DESIGNATION  TIME [SKIP] [-- DESCRIPTION]
 # - Listing a testsuite (phase L) prints no progress; a failed listing is an
 #   error report, and the file's compact line shows "E".
 # - TIME is seconds with up to 3 decimals, unit immediately appended (e.g. 12.345s).
-# - DESIGNATION = filename + optional test name + remaining arguments
-#   (test name is not repeated inside arguments)
+# - DESIGNATION = filename, or for a testsuite case: filename, "::" test name,
+#   and "::" before each remaining argument. It is printed as one shell word:
+#   as is if it needs no quoting, else in single quotes ("'" as '\''), or as
+#   by printf %q if it contains control characters. "run" accepts it as PATH.
 # - If stdout first line starts with "# ", the rest is shown as DESCRIPTION.
 #
 # Errors:
 # - If a test writes to stderr or exits non-zero (except testsuite exit 88):
 #     * print "ERROR" and full stdout/stderr/status to stderr
-#     * for a failed test, also print "rerun: COMMAND", the shell command that
-#       runs it alone: the file ("./" prepended if it has no "/", "bash " in
-#       front if it is run via bash), then the case's arguments quoted as by
-#       printf %q. Not printed for tests that did not run or for suite errors.
 #     * continue running remaining tests
+# - After all tests, if a test failed, print one line to stderr before the
+#   summary line, for the first failed test:
+#     Hint: you can rerun a single test with: COMMAND run DESIGNATION
+#   COMMAND is "knockout.sh" when it was run by name from PATH, else the
+#   path it was invoked with (e.g. ./bin/knockout.sh).
+#   Not for tests that did not run or for suite errors.
 # - Final exit status: see "Exit status".
 # - After all tests, print one summary line to stdout:
 #     51 tests: 48 passed, 1 failed, 1 skipped, 1 not run, 0 suite errors  12.345s
@@ -115,10 +125,13 @@ export KNOCKOUT_VERSION
 #   --verbose may be repeated like -v.
 # - -k, --keep-tmp : keep temporary directory after execution
 # - --tap-report <file> : write a TAP version 13 report (ok/not ok per test, "# SKIP",
-#   suite errors as "not ok", plan line "1..N" at the end)
+#   suite errors as "not ok", plan line "1..N" at the end); the test is the
+#   designation unquoted, with "\" and "#" escaped as "\\" and "\#", and a
+#   newline as "\n"
 # - --junit-report <file> : write a JUnit XML report: one <testsuite name="knockout.sh">, one
 #   <testcase classname="FILE" name="TEST AND ARGS" time="..." [file="F" line="N"]>
-#   per test, file and line when a location is known (location line, or a
+#   per test (classname and name are the unquoted designation split at its
+#   first "::", XML-escaped), file and line when a location is known (location line, or a
 #   worker's PREFIX.loc); an absolute F below the current directory is made relative,
 #   <failure> (status and stderr), <error> (not run / suite error, with hint) or
 #   <skipped/>, and <system-out>/<system-err> for failed and skipped tests.
@@ -156,8 +169,9 @@ export KNOCKOUT_VERSION
 # Name:
 # - The script and its command are named "knockout.sh", the project name; there
 #   is no other command name. Suites call "knockout.sh fn-suite" and
-#   "knockout.sh python3-unittest". The runner puts its own directory first on
-#   PATH, so these resolve to the running copy, installed or not.
+#   "knockout.sh python3-unittest". The runner puts a private directory first on
+#   PATH that contains only a symlink "knockout.sh" to the running copy, so these
+#   resolve to it, installed or not, and nothing else on PATH is shadowed.
 # - `KNOCKOUT_VERSION` is the version embedded in the script. A checkout embeds
 #   `GIT`. Bash callers can source the script and call `knockout_version` to print
 #   the resolved version. Sourcing performs no Git lookup.
@@ -644,7 +658,7 @@ knockout_version() {
 }
 
 usage() {
-  printf 'usage: %s [run] [OPTIONS] [PATH...]   # PATH: test dir or test file; default: the test dir in cwd\n' "${0##*/}"
+  printf 'usage: %s [run] [OPTIONS] [PATH...]   # PATH: test dir, test file or FILE::NAME[::ARG...]; default: the test dir in cwd\n' "${0##*/}"
   printf '       %s discover [OPTIONS]          # all test dirs below cwd\n' "${0##*/}"
   printf '       OPTIONS: [-v|-vv|-vvv|--verbose] [-k|--keep-tmp] [--tap-report <file>] [--junit-report <file>]\n'
   printf '       %s --version | -V   # print the version\n' "${0##*/}"
@@ -694,6 +708,15 @@ cleanup() {
 
 # Fresh run state. Without argument: own temp dir, removed on exit.
 # With a directory (tests): use it, no trap; the caller owns it.
+# Suites calling `knockout.sh fn-suite` get the running copy $1, installed or
+# not: PATH gains a private dir in TMPDIR that holds only a knockout.sh link.
+put_self_on_path() {
+  mkdir "$TMPDIR/bin"
+  ln -s "$1" "$TMPDIR/bin/knockout.sh"
+  PATH="$TMPDIR/bin:$PATH"
+  export PATH
+}
+
 init_run() {
   if [[ -n "${1:-}" ]]; then
     TMPDIR="$1"
@@ -783,14 +806,13 @@ ensure_runnable_file_or_die() {
 }
 
 print_error_report() {
-  # $1 designation, $2 status, $3 stdout_file, $4 stderr_file, [$5 hint], [$6 rerun command]
+  # $1 designation, $2 status, $3 stdout_file, $4 stderr_file, [$5 hint]
   # Prints the error report to stdout; report_error routes it.
   printf 'ERROR\n'
-  printf 'test: %s\n' "$1"
+  local word
+  shell_word "$1" word
+  printf 'test: %s\n' "$word"
   printf 'status: %s\n' "$2"
-  if [[ -n "${6:-}" ]]; then
-    printf 'rerun: %s\n' "$6"
-  fi
   if [[ -n "${5:-}" ]]; then
     printf 'hint: %s\n' "$5"
   fi
@@ -843,20 +865,10 @@ classify_outcome() {
   printf -v "$3" '%s' "$__o"
 }
 
-# Shell command that reruns a failed test, consumed (cleared) by record_result.
-CASE_RERUN=""
-
-# Sets variable $2 to the command that runs file $1 alone with the case
-# arguments $3...: "./" if the path has no "/", "bash " if not executable, %q quoting.
-rerun_command() {
-  local __f="$1" __v="$2" __c __a=""
-  shift 2
-  [[ "$__f" == */* ]] || __f="./$__f"
-  printf -v __c '%q' "$__f"
-  [[ -x "$__f" ]] || __c="bash $__c"
-  (( $# == 0 )) || printf -v __a ' %q' "$@"
-  printf -v "$__v" '%s%s' "$__c" "$__a"
-}
+# Designation of the first failed test, for the rerun hint in finish_run.
+FIRST_FAILED=""
+# How the rerun hint names the runner; main sets it from $0.
+KO_COMMAND=knockout.sh
 
 # Records one result. $1 designation, $2 outcome: pass, fail, skip, notrun,
 # notrun-quiet (not run, explained by a suite error already) or suiteerror.
@@ -874,7 +886,11 @@ record_result() {
   case "$2" in
     pass) COUNT_PASS=$((COUNT_PASS + 1)) ;;
     skip) COUNT_SKIP=$((COUNT_SKIP + 1)) ;;
-    fail) COUNT_FAIL=$((COUNT_FAIL + 1)); report_error "$1" "$3" "$5" "$6" "${7:-}" "$CASE_RERUN" ;;
+    fail)
+      COUNT_FAIL=$((COUNT_FAIL + 1))
+      [[ -n "$FIRST_FAILED" ]] || FIRST_FAILED="$1"
+      report_error "$1" "$3" "$5" "$6" "${7:-}"
+      ;;
     notrun) COUNT_NOTRUN=$((COUNT_NOTRUN + 1)); report_error "$1" "$3" "$5" "$6" "${7:-}" ;;
     notrun-quiet) COUNT_NOTRUN=$((COUNT_NOTRUN + 1)) ;;
     suiteerror) COUNT_SUITEERR=$((COUNT_SUITEERR + 1)); report_error "$1" "$3" "$5" "$6" "${7:-}" ;;
@@ -887,12 +903,13 @@ record_result() {
   if [[ -n "$JUNIT_FILE" ]]; then
     junit_entry "$@"
   fi
-  CASE_LOC_FILE="" CASE_LOC_LINE="" CASE_RERUN=""
+  CASE_LOC_FILE="" CASE_LOC_LINE=""
 }
 
 tap_entry() {
-  local hash='\#' name
-  name="${1//[#]/"$hash"}"
+  local name="${1//\\/\\\\}"
+  name="${name//#/\\#}"
+  name="${name//$'\n'/\\n}"
   case "$2" in
     pass) printf 'ok %d - %s\n' "$REPORT_N" "$name" ;;
     skip) printf 'ok %d - %s # SKIP\n' "$REPORT_N" "$name" ;;
@@ -982,6 +999,12 @@ finish_run() {
       printf '  </testsuite>\n</testsuites>\n'
     } >"$JUNIT_FILE"
   fi
+  if [[ -n "$FIRST_FAILED" ]]; then
+    local d c
+    shell_word "$FIRST_FAILED" d
+    shell_word "$KO_COMMAND" c
+    printf 'Hint: you can rerun a single test with: %s run %s\n' "$c" "$d" >&2
+  fi
   printf '%d tests: %d passed, %d failed, %d skipped, %d not run, %d suite errors  %ss\n' \
     "$total" "$COUNT_PASS" "$COUNT_FAIL" "$COUNT_SKIP" "$COUNT_NOTRUN" "$COUNT_SUITEERR" "$secs"
 }
@@ -1002,14 +1025,6 @@ parse_suite_line() {
 
   # Bash-style parsing via eval; suite output is assumed trusted input.
   eval "PARSED_ARGS=($line)"
-}
-
-# Sets variable $1 to the arguments $2... quoted with %q, separated by spaces.
-format_args_for_designation() {
-  local __v="$1" __s=""
-  shift
-  (( $# == 0 )) || printf -v __s ' %q' "$@"
-  printf -v "$__v" '%s' "${__s# }"
 }
 
 extract_description_from_stdout() {
@@ -1107,19 +1122,43 @@ run_once_capture() {
 print_progress() {
   # $1 phase, $2 idx, $3 total, $4 designation, $5 seconds, $6 description, [$7 SKIP]
   [[ "$VERBOSE" -ge 1 && "$1" != L ]] || return 0
-  local mark="${7:+  $7}"
+  local mark="${7:+  $7}" word
+  shell_word "$4" word
   if [[ -n "$6" ]]; then
-    printf '%d/%d %s  %ss%s  -- %s\n' "$2" "$3" "$4" "$5" "$mark" "$6"
+    printf '%d/%d %s  %ss%s  -- %s\n' "$2" "$3" "$word" "$5" "$mark" "$6"
   else
-    printf '%d/%d %s  %ss%s\n' "$2" "$3" "$4" "$5" "$mark"
+    printf '%d/%d %s  %ss%s\n' "$2" "$3" "$word" "$5" "$mark"
+  fi
+}
+
+# Sets variable $2 to $1 as one shell word: as is if it needs no quoting, else
+# in single quotes, or as by printf %q if it contains control characters.
+shell_word() {
+  local __q
+  printf -v __q '%q' "$1"
+  if [[ "$__q" == "$1" ]]; then
+    printf -v "$2" '%s' "$1"
+  elif [[ "$1" == *[[:cntrl:]]* ]]; then
+    printf -v "$2" '%s' "$__q"
+  else
+    printf -v "$2" "'%s'" "${1//\'/\'\\\'\'}"
   fi
 }
 
 FILES=()
 collect_files_or_die() {
   FILES=()
-  local arg
+  local arg file
   for arg in "$@"; do
+    if [[ ! -e "$arg" && "$arg" == *::* ]]; then
+      # Selector: cases of the suite before the first "::" (see filter_suite_lines).
+      file="${arg%%::*}"
+      [[ -e "$file" ]] || die "path not found: $file (in $arg)"
+      [[ -f "$file" ]] && is_suite "$file" || die "not a testsuite: $file (in $arg)"
+      [[ -n "${SUITE_SELECT[$file]+set}" ]] || FILES+=("$file")
+      SUITE_SELECT["$file"]+="$arg"$'\n'
+      continue
+    fi
     [[ -e "$arg" ]] || die "path not found: $arg"
     if [[ -d "$arg" ]]; then
       ensure_dir_ok_or_die "$arg"
@@ -1133,6 +1172,42 @@ collect_files_or_die() {
 }
 
 declare -gA SUITE_LINES_FILE
+# Selectors per suite file (newline-terminated), from "run FILE::NAME[::ARG...]".
+declare -gA SUITE_SELECT
+
+# Keep only the cases of suite $1 in lines file $2 that a selector of the suite
+# selects: the unquoted designation equals the selector or continues with "::".
+filter_suite_lines() {
+  local f="$1" lines="$2" line loc="" sel kept="" hit
+  local -a sels
+  local -A matched=()
+  mapfile -t sels <<<"${SUITE_SELECT[$f]%$'\n'}"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == '#@ '* ]]; then
+      loc="$line"
+      continue
+    fi
+    [[ -n "${line//[[:space:]]/}" ]] || continue
+    parse_suite_line "$line"
+    suite_case_designation "$f" "${PARSED_ARGS[@]}"
+    hit=0
+    for sel in "${sels[@]}"; do
+      if [[ "$CASE_DESIGNATION" == "$sel" || "$CASE_DESIGNATION" == "$sel::"* ]]; then
+        matched["$sel"]=1
+        hit=1
+      fi
+    done
+    if (( hit )); then
+      [[ -z "$loc" ]] || kept+="$loc"$'\n'
+      kept+="$line"$'\n'
+    fi
+    loc=""
+  done <"$lines"
+  for sel in "${sels[@]}"; do
+    [[ -n "${matched[$sel]:-}" ]] || die "no test matches: $sel"
+  done
+  printf '%s' "$kept" >"$lines"
+}
 # Suites whose listing failed in phase L (compact progress shows "E").
 declare -gA SUITE_LISTING_FAILED
 TOTAL_TESTS=0
@@ -1207,6 +1282,7 @@ phase_L() {
     fi
 
     write_testsuite_lines "$out" "$suite_lines"
+    [[ -z "${SUITE_SELECT[$f]:-}" ]] || filter_suite_lines "$f" "$suite_lines"
     TOTAL_TESTS=$((TOTAL_TESTS + $(count_suite_lines "$suite_lines")))
   done
 }
@@ -1228,13 +1304,11 @@ run_simple() {
   status="$(<"$st")"
 
   if [[ "$status" -eq 88 ]] && is_testsuite_output "$out"; then
-    rerun_command "$f" CASE_RERUN
     record_result "$f" fail "$status" "$RUN_DT" "$out" "$err" \
       'testsuite output from a file not named as testsuite; rename it to *.suite or *.suite.<ext>'
   else
     local outcome
     classify_outcome "$status" "$err" outcome
-    [[ "$outcome" != fail ]] || rerun_command "$f" CASE_RERUN
     record_result "$f" "$outcome" "$status" "$RUN_DT" "$out" "$err"
   fi
 }
@@ -1242,19 +1316,15 @@ run_simple() {
 # Sets CASE_DESIGNATION for a suite file and one parsed invocation.
 CASE_DESIGNATION=""
 suite_case_designation() {
-  local suite="$1"
+  # CASE_DESIGNATION: FILE::NAME::ARG..., unquoted. Terminal output quotes it
+  # with shell_word; TAP and JUnit escape it for their format.
+  local __a
+  CASE_DESIGNATION="$1"
   shift
-  local testname="${1:-}" rest_argstr=""
-  if [[ "$#" -gt 1 ]]; then
-    format_args_for_designation rest_argstr "${@:2}"
-  fi
-  if [[ -z "$testname" ]]; then
-    CASE_DESIGNATION="$suite"
-  elif [[ -n "$rest_argstr" ]]; then
-    CASE_DESIGNATION="${suite}::${testname} (${rest_argstr})"
-  else
-    CASE_DESIGNATION="${suite}::${testname}"
-  fi
+  [[ -n "${1:-}" ]] || return 0
+  for __a in "$@"; do
+    CASE_DESIGNATION+="::$__a"
+  done
 }
 
 run_suite() {
@@ -1294,7 +1364,6 @@ run_suite() {
     local outcome
     classify_outcome "$status" "$err" outcome
     CASE_LOC_FILE="$loc_file" CASE_LOC_LINE="$loc_line"
-    [[ "$outcome" != fail ]] || rerun_command "$suite" CASE_RERUN "${args[@]}"
     record_result "$designation" "$outcome" "$status" "$RUN_DT" "$out" "$err"
   done <"$suite_lines"
 }
@@ -1424,7 +1493,6 @@ REPORT_DESIGNATIONS=()
 REPORT_BASES=()
 REPORT_LOC_FILES=()
 REPORT_LOC_LINES=()
-REPORT_RERUNS=()
 REPORT_SETUP=0
 REPORT_BAD=""
 
@@ -1433,7 +1501,6 @@ reset_reports() {
   REPORT_BASES=()
   REPORT_LOC_FILES=()
   REPORT_LOC_LINES=()
-  REPORT_RERUNS=()
   PENDING_LOC_FILE="" PENDING_LOC_LINE=""
 }
 
@@ -1444,7 +1511,6 @@ add_report() {
   sanitize_name "$CASE_DESIGNATION" "REPORT_BASES[$1]"
   REPORT_LOC_FILES[$1]="$PENDING_LOC_FILE"
   REPORT_LOC_LINES[$1]="$PENDING_LOC_LINE"
-  rerun_command "$2" "REPORT_RERUNS[$1]" "${PARSED_ARGS[@]}"
   PENDING_LOC_FILE="" PENDING_LOC_LINE=""
 }
 
@@ -1492,7 +1558,6 @@ read_worker_reports() {
     [[ "$outcome" != skip ]] || mark=SKIP
     print_progress "S" "$RUN_IDX" "$TOTAL_TESTS" "${REPORT_DESIGNATIONS[got]}" "$dt" "$desc" "$mark"
     set_report_location "$got"
-    CASE_RERUN="${REPORT_RERUNS[got]}"
     record_result "${REPORT_DESIGNATIONS[got]}" "$outcome" "$status" "$dt" "$out" "$err"
   done
 }
@@ -1575,7 +1640,9 @@ phase_R() {
   for f in "${FILES[@]}"; do
     if [[ "$VERBOSE" -eq 0 ]]; then
       t0="$EPOCHREALTIME"
-      printf '%s  ' "$f"
+      local word
+      shell_word "$f" word
+      printf '%s  ' "$word"
       [[ -z "${SUITE_LISTING_FAILED[$f]:-}" ]] || printf 'E'
       : >"$TMPDIR/pending.err"
       PROGRESS_LINE_OPEN=1
@@ -1720,11 +1787,21 @@ main() {
     exit 2
   fi
 
-  # Suites calling `knockout.sh fn-suite` get this same knockout.sh, installed or not.
-  PATH="$(dirname "$(readlink -f "$0")"):$PATH"
-  export PATH
+  # The rerun hint names this knockout.sh as invoked: by name if PATH finds it,
+  # else by the path it was started with.
+  local self on_path
+  self="$(readlink -f "$0")"
+  on_path="$(type -P knockout.sh || true)"
+  if [[ -n "$on_path" && "$(readlink -f "$on_path")" == "$self" ]]; then
+    KO_COMMAND=knockout.sh
+  elif [[ "$0" == */* ]]; then
+    KO_COMMAND="$0"
+  else
+    KO_COMMAND="./$0"
+  fi
 
   init_run
+  put_self_on_path "$self"
   run_paths "${RUN_ARGS[@]}"
   finish_run
 

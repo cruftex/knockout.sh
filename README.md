@@ -148,14 +148,20 @@ test/greeting-test.sh  F  0.003s
 ERROR
 test: test/greeting-test.sh
 status: 1
-rerun: bash test/greeting-test.sh
 --- stdout ---
 # greeting says hello
 --- stderr ---
 expected hello, got: hallo
+Hint: you can rerun a single test with: knockout.sh run test/greeting-test.sh
+1 tests: 0 passed, 1 failed, 0 skipped, 0 not run, 0 suite errors  0.004s
 ```
 
 To run a single test, call it directly: `bash test/greeting-test.sh`.
+
+To see failures for real, run the examples that fail on purpose:
+`knockout.sh run examples/failing` (add `-v` for one line per test). They
+include this greeting test and a data-driven suite with a bug in one dimension.
+The directory has no `.knockout-tests` marker, so `discover` skips it.
 
 ### Many tests in one file
 
@@ -197,6 +203,19 @@ knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python u
 - `run PATH...` runs the given test directories and test files in argument order.
   Directories expand to the files they contain (non-recursive). A single test
   can also be called directly.
+- A suite case is designated `FILE::NAME::ARG::ARG`. Progress, error reports
+  and the rerun hint print it as one shell word, in single quotes when needed,
+  so it can be pasted back. `run` takes it, or a
+  prefix of it on `::` boundaries, and runs only the selected cases:
+
+  ```bash
+  knockout.sh run examples/data-driven.suite.sh::sum                      # all cases of t_sum
+  knockout.sh run examples/data-driven.suite.sh::sum::sum_awk             # one dimension
+  knockout.sh run examples/data-driven.suite.sh::sum::sum_awk::2::3::5    # one case
+  knockout.sh run 'examples/data-driven-raw.suite.sh::upper_tr::knock out::KNOCK OUT'
+  ```
+
+  A selector that matches no case is an error (exit 2).
 - Without PATH, `run` takes the test directory of the current directory:
   `knockout-tests/` in it, and the current directory itself if it contains the
   marker `.knockout-tests`. If there is none, it stops with one line, make style:
@@ -217,8 +236,12 @@ knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python u
     `set -x`. The trace goes to knockout.sh's stderr, not to the test's stderr,
     so it doesn't fail the test.
 - `-k`/`--keep-tmp` keeps the `.out`/`.err`/`.status` files of each test for inspection.
-- A failed test's error report includes a `rerun:` line, the shell command that
-  runs just that test (e.g. `rerun: bash test/x.suite.sh add a\ b 2`).
+- If a test failed, a hint before the summary shows how to rerun the first
+  failed test alone, e.g.
+  `Hint: you can rerun a single test with: knockout.sh run 'test/x.suite.sh::add::a b::2'`.
+  It names knockout.sh the way you started it: `knockout.sh` when found on
+  `PATH`, else the path you used (e.g. `./bin/knockout.sh`), so the rerun uses
+  the same copy.
 - Exit status: 0 when all tests passed or were skipped, 1 when a test failed or
   did not run, 2 when knockout.sh could not run the tests (usage error, no test
   directory, missing path). Usage errors are one line on stderr.
@@ -227,6 +250,8 @@ knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python u
   where known: the `t_*` definition for Bash suites, the failing line for
   `python3-unittest`. CI report actions such as `mikepenz/action-junit-report` turn
   these into annotations on GitHub. Both also accept `--tap-report=<file>`.
+  Reports name a test by its designation without shell quoting
+  (`upper_tr::knock out::KNOCK OUT`), escaped only as TAP or XML requires.
 
 `--version` prints the release version, or in a Git checkout a snapshot version
 (see [RELEASE.md](RELEASE.md#versions)).
@@ -300,9 +325,10 @@ testsuite_main "$@"
 
 Run without arguments, the script lists its tests and exits 88. Run with a
 test name, it calls that function (leading `--options` are skipped).
-`TESTSUITE_PREFIX` overrides the `t_` prefix. When run by knockout.sh, the
-runner's own directory is put first on `PATH`, so a suite always gets the
-handler of the knockout.sh running it, even when knockout.sh is not installed. See
+`TESTSUITE_PREFIX` overrides the `t_` prefix. When run by knockout.sh, a
+private directory holding only a `knockout.sh` link to the running copy is put
+first on `PATH`, so a suite always gets the handler of the knockout.sh running
+it, even when knockout.sh is not installed, and no other program is shadowed. See
 `examples/example.suite.sh`.
 
 #### Loading the code under test
@@ -344,13 +370,13 @@ d_sum() {
 ```
 
 ```
-1/6 examples/data-driven.suite.sh::sum (sum_arith 0 0 0)  0.014s  -- sum_arith adds 0 and 0
-2/6 examples/data-driven.suite.sh::sum (sum_arith 2 3 5)  0.014s  -- sum_arith adds 2 and 3
+1/6 examples/data-driven.suite.sh::sum::sum_arith::0::0::0  0.014s  -- sum_arith adds 0 and 0
+2/6 examples/data-driven.suite.sh::sum::sum_arith::2::3::5  0.014s  -- sum_arith adds 2 and 3
 ...
 ```
 
-A failed case's `rerun:` line runs just that row, e.g.
-`bash examples/data-driven.suite.sh sum sum_awk 2 3 5`. A provider that fails or
+Select a row or a dimension with its designation, e.g.
+`knockout.sh run examples/data-driven.suite.sh::sum::sum_awk`. A provider that fails or
 prints nothing, and a `d_*` function without a matching `t_*`, fails the
 listing. See `examples/data-driven.suite.sh`.
 
