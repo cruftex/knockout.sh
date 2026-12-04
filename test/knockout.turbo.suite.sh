@@ -265,7 +265,7 @@ t_int_version() {
 }
 
 t_int_release_workflow() {
-  echo "# build stamps the Git version or --next, writes knockout.sh.sha256, release verifies it, drafts only release builds, can retry a draft upload, and puts output/release-notes.md into the draft"
+  echo "# build stamps the Git version or --next, writes knockout.sh.sha256, release verifies it, drafts only release builds without retesting, can retry a draft upload, puts output/release-notes.md into the draft, and a rebuild keeps it"
   local d root repo archive out err commit version
   case_dir release; d="$CASE_DIR"
   root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)" || return
@@ -329,7 +329,7 @@ case "$1 $2" in
   'release edit')
     [[ -f $RELEASE_FIXTURE/created && ${@: -2:1} == --notes-file ]]
     cp -- "${@: -1}" "$RELEASE_FIXTURE/notes"
-    printf '%s\n' 'https://example.test/draft'
+    printf '%s\n' 'https://example.test/draft-edited'
     ;;
   'release upload')
     [[ $* == *' --clobber '* ]]
@@ -413,13 +413,8 @@ GH
   assert_contains "$err" "Release file checksum changed" || return
   cp -- "$d/original.sha256" "$archive.sha256"
 
-  export RELEASE_ARCHIVE="$archive"
-  if RELEASE_TEST_FAIL=yes "$repo/scripts/release.sh" draft >"$out" 2>"$err"; then
-    fail_msg 'release should fail when tests fail'; return 1
-  fi
-  assert_contains "$err" "Release tests failed." || return
-  assert_not_contains "$d/log" "git push" || return
-  assert_not_contains "$d/log" "gh release create" || return
+  # From here on make test fails: draft must rely on the build's test run.
+  export RELEASE_ARCHIVE="$archive" RELEASE_TEST_FAIL=yes
 
   if "$repo/scripts/release.sh" --next >"$out" 2>"$err"; then
     fail_msg 'release.sh --next is no longer a command'; return 1
@@ -446,7 +441,17 @@ GH
   fi
   assert_contains "$err" "Empty release notes" || return
   printf '%s\n' '## Highlights' '- notes from the file' >"$repo/output/release-notes.md"
+  cp -- "$repo/output/release-notes.md" "$d/notes.expected"
+  printf 'stray\n' >"$repo/output/stray"
+  RELEASE_TEST_FAIL=no "$repo/scripts/build.sh" --next >"$out" || return
+  cmp -- "$d/notes.expected" "$repo/output/release-notes.md" ||
+    { fail_msg 'a build should keep output/release-notes.md'; return 1; }
+  assert_contains "$repo/output/stray" "stray" "a build should keep other files in output/" || return
+  "$repo/scripts/release.sh" verify >"$out" || return
   "$repo/scripts/release.sh" draft >"$out" || return
+  assert_contains "$out" "Draft release v0.1.0: https://example.test/draft-edited" "draft prints the URL after the edit" || return
+  assert_contains "$out" "Open https://example.test/draft-edited," || return
+  assert_line_count_regex "$out" 'example\.test/draft([^-]|$)' 0 || return
   assert_contains "$out" "notes from the file" "a rerun puts output/release-notes.md into the draft" || return
   assert_contains "$out" "(from output/release-notes.md)" || return
   assert_not_contains "$out" "Rerun scripts/release.sh draft" || return

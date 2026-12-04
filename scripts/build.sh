@@ -15,7 +15,8 @@ Artifacts:
   output/knockout.sh.sha256    its checksum: (cd output && sha256sum -c knockout.sh.sha256)
   output/release.info          VERSION COMMIT
 
-A new build replaces output/. Create the release draft with scripts/release.sh draft.
+A build replaces these files in output/ and keeps other files there, such as
+output/release-notes.md. Create the release draft with scripts/release.sh draft.
 HELP
 }
 
@@ -78,8 +79,9 @@ build_package() {
   printf '%s %s\n' "$version" "$commit" >"$destination/release.info"
 }
 
-# Test, then build into a staging dir that replaces output/ only when complete.
-# Runs in the repository root.
+# Test, then build into a staging dir. Replace only the build files in output/ and keep
+# other files there (e.g. release-notes.md). release.info is removed first and moved in last,
+# so an interrupted build leaves no build record. Runs in the repository root.
 build_release() (
   local version="$1" commit staging
   commit="$(clean_main_commit)"
@@ -87,8 +89,11 @@ build_release() (
   staging="$(mktemp -d output.tmp.XXXXXX)"
   trap 'rm -rf -- "$staging"' EXIT
   build_package "$version" "$commit" "$staging"
-  rm -rf -- output
-  mv -T -- "$staging" output
+  mkdir -p -- output
+  rm -f -- output/release.info
+  mv -f -- "$staging/knockout.sh" "$staging/knockout.sh.sha256" output/
+  mv -f -- "$staging/release.info" output/
+  rmdir -- "$staging"
   trap - EXIT
   printf 'Built %s at %s\n%s\n' "$version" "$commit" "$PWD/output/knockout.sh"
 )

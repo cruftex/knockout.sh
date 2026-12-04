@@ -6,7 +6,7 @@ usage() {
 Usage:
   scripts/release.sh draft     Create a GitHub draft release from the release build in output/,
                                  tagged with the version in output/release.info: verify the
-                                 build, retest, push the tag, attach knockout.sh and
+                                 build, push the tag, attach knockout.sh and
                                  knockout.sh.sha256, put output/release-notes.md into the
                                  draft (GitHub generates notes if it is missing), then print
                                  the draft's notes and the next steps.
@@ -22,7 +22,7 @@ draft (rerun the draft to put them in), then publish the draft in GitHub.
 HELP
 }
 
-# die, clean_main_commit and check_release.
+# die and clean_main_commit.
 source "$(dirname -- "${BASH_SOURCE[0]}")/build.sh"
 
 # Read the build record without executing it. Return values to main.
@@ -91,11 +91,14 @@ existing_github_release() {
         .html_url] | @tsv"
 }
 
-# Replace the notes of the draft TAG with the file NOTES.
+# Replace the notes of the draft TAG with the file NOTES. VAR holds the draft's URL and gets
+# the new one: GitHub changes the untagged-* URL of a draft on every edit.
 put_release_notes() {
-  local tag="$1" notes="$2" url="$3"
-  gh release edit "$tag" --repo github.com/cruftex/knockout.sh --notes-file "$notes" >/dev/null ||
-    die "Could not put the release notes into $url. Rerun the same command to retry."
+  local __tag="$1" __notes="$2" __var="$3" __url
+  __url="$(gh release edit "$__tag" --repo github.com/cruftex/knockout.sh --notes-file "$__notes")" &&
+    [[ -n $__url ]] ||
+    die "Could not put the release notes into ${!__var}. Rerun the same command to retry."
+  printf -v "$__var" '%s' "$__url"
 }
 
 # Print the draft's notes and the remaining manual steps. NOTES is empty when the notes were
@@ -165,14 +168,14 @@ draft_release() (
       return 0
     fi
     if [[ $has_assets == true ]]; then
-      [[ -z $notes ]] || put_release_notes "$tag" "$notes" "$draft_url"
+      [[ -z $notes ]] || put_release_notes "$tag" "$notes" draft_url
       print_draft_and_next_steps "$tag" "$draft_url" "$notes"
       return 0
     fi
   fi
 
-  check_release "$commit"
-  remote_tag="$(remote_tag_for_release "$tag_ref" "$commit")"
+  # No tests here: build.sh wrote output/ only after they passed for this commit on a clean
+  # main, and clean_main_commit above checked that HEAD is still that commit.
   if [[ -z $remote_tag ]]; then
     if [[ -z $local_tag ]]; then
       git tag --annotate "$tag" --message "knockout.sh $tag" "$commit"
@@ -186,7 +189,7 @@ draft_release() (
       --title "$tag" "${notes_args[@]}")" ||
       die 'Draft creation failed. Rerun the same command to reuse the pushed tag.'
   elif [[ -n $notes ]]; then
-    put_release_notes "$tag" "$notes" "$draft_url"
+    put_release_notes "$tag" "$notes" draft_url
   fi
   # --clobber replaces assets left over from a failed upload.
   gh release upload "$tag" --repo "$repo" --clobber \

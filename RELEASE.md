@@ -29,8 +29,9 @@ GitHub source archives, report `GIT`.
 
 ## Making a release
 
-Both scripts require a clean checkout of `main` and run
-`env PATH=/usr/bin:/bin make test` first.
+Both scripts require a clean checkout of `main`. `scripts/build.sh` runs
+`env PATH=/usr/bin:/bin make test` first. `scripts/release.sh draft` does not
+test again: it accepts only a build of `HEAD`, which the build has tested.
 
 ```bash
 scripts/build.sh              # build output/ with the Git-derived (snapshot) version
@@ -40,12 +41,14 @@ scripts/release.sh draft      # create a GitHub draft release from the release b
 scripts/release.sh verify     # optional: recheck output/ against HEAD, the checksum and the version
 ```
 
-`scripts/build.sh` writes to `output/`, replacing the previous build, and
-prints the version and commit it built:
+`scripts/build.sh` writes these files to `output/`, replacing the previous
+build, and prints the version and commit it built:
 
 - `knockout.sh` and `knockout.sh.sha256`, the release assets
 - `release.info`: `VERSION COMMIT`, the build record `scripts/release.sh`
   reads the tag and commit from
+
+Other files in `output/`, such as `release-notes.md`, are kept.
 
 A release takes these steps:
 
@@ -56,7 +59,7 @@ scripts/release.sh draft
 ```
 
 `scripts/release.sh draft` refuses a snapshot build. It verifies `output/`,
-retests, creates and pushes the tag `v` + VERSION, creates a draft release and
+creates and pushes the tag `v` + VERSION, creates a draft release and
 uploads both assets. Rerun it to retry a failed step. It needs GitHub CLI
 (`gh`) authentication and `main` to match GitHub.
 
@@ -70,7 +73,7 @@ the draft and publish it on GitHub.
 
 The `release-summary` agent skill in `.agents/skills/release-summary/SKILL.md`
 drafts the notes: run `$release-summary` in Codex (or ask another agent to
-follow that file) after `scripts/build.sh`, which replaces `output/`. It
+follow that file), before or after `scripts/build.sh`. It
 compares `HEAD` with the last published GitHub release (or a base tag you
 give it) and writes `output/release-notes.md` with three sections:
 Incompatible Changes, Highlights and Bug Fixes. It changes no tracked file
