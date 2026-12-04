@@ -123,7 +123,8 @@ export KNOCKOUT_VERSION
 #   <failure> (status and stderr), <error> (not run / suite error, with hint) or
 #   <skipped/>, and <system-out>/<system-err> for failed and skipped tests.
 # - -j is reserved for the number of parallel jobs (make, bats, ShellSpec).
-#   Options come before PATH arguments.
+#   Options may come before or after PATH arguments. "--" ends the options:
+#   every argument after it is a PATH, also one that begins with "-".
 #   Options that take a value also accept the form --option=value.
 #
 # Exit status:
@@ -137,8 +138,6 @@ export KNOCKOUT_VERSION
 #   and exit 2; no usage text.
 # - An unknown command that is an existing path: the message suggests
 #   "knockout.sh run PATH".
-# - An argument after the paths have started that begins with "-" and is not
-#   an existing path: the message says that options go before paths.
 # - --help/-h and --version/-V together with other arguments: the message says
 #   it must be used alone.
 #
@@ -1057,6 +1056,9 @@ run_once_capture() {
   local err_file="$7"
   local status_file="$8"
   shift 8
+  # An executable with a bare name would be searched in PATH.
+  local exe="$file"
+  [[ "$exe" == */* ]] || exe="./$exe"
 
   : >"$out_file"
   : >"$err_file"
@@ -1068,15 +1070,15 @@ run_once_capture() {
   set +e
   if [[ -x "$file" ]]; then
     if [[ "$VERBOSE" -ge 2 ]]; then
-      "$file" "$@" > >(tee "$out_file") 2> >(tee "$err_file" >&2)
+      "$exe" "$@" > >(tee "$out_file") 2> >(tee "$err_file" >&2)
     else
-      "$file" "$@" >"$out_file" 2>"$err_file"
+      "$exe" "$@" >"$out_file" 2>"$err_file"
     fi
   else
     if [[ "$VERBOSE" -ge 2 ]]; then
-      bash "$file" "$@" > >(tee "$out_file") 2> >(tee "$err_file" >&2)
+      bash -- "$file" "$@" > >(tee "$out_file") 2> >(tee "$err_file" >&2)
     else
-      bash "$file" "$@" >"$out_file" 2>"$err_file"
+      bash -- "$file" "$@" >"$out_file" 2>"$err_file"
     fi
   fi
   RUN_STATUS=$?
@@ -1363,7 +1365,9 @@ WORKER
 run_turbo_suite() {
   local suite="$1"
   local suite_lines="${SUITE_LINES_FILE[$suite]}"
-  local sbase cases wst src
+  local sbase cases wst src suite_path="$suite"
+  # A bare name would be searched in PATH by source.
+  [[ "$suite_path" == */* ]] || suite_path="./$suite_path"
   sanitize_name "$suite" sbase
   cases="$TMPDIR/${sbase}.cases"
   wst="$TMPDIR/${sbase}.worker-status"
@@ -1392,7 +1396,7 @@ run_turbo_suite() {
 
   exec 4>&1
   read_worker_reports SOURCED 0 < <(
-    bash -c "$TURBO_WORKER" ko-turbo "$suite" "$cases" "$TMPDIR" "$(( VERBOSE >= 2 ))" "$src" 3>&1 1>&4
+    bash -c "$TURBO_WORKER" ko-turbo "$suite_path" "$cases" "$TMPDIR" "$(( VERBOSE >= 2 ))" "$src" 3>&1 1>&4
     printf '%s\n' "$?" >"$wst"
   )
   wait "$!" || true
@@ -1510,7 +1514,9 @@ report_unreported() {
 run_worker_suite() {
   local suite="$1"
   local suite_lines="${SUITE_LINES_FILE[$suite]}"
-  local sbase cases wst werr tmp
+  local sbase cases wst werr tmp suite_path="$suite"
+  # An executable with a bare name would be searched in PATH.
+  [[ "$suite_path" == */* ]] || suite_path="./$suite_path"
   sanitize_name "$suite" sbase
   cases="$TMPDIR/${sbase}.cases"
   wst="$TMPDIR/${sbase}.worker-status"
@@ -1540,9 +1546,9 @@ run_worker_suite() {
   read_worker_reports '#!worker' "$(( VERBOSE >= 2 ))" < <(
     rc=0
     if [[ -x "$suite" ]]; then
-      KNOCKOUT_WORKER=1 "$suite" <"$cases" 2>"$werr" || rc=$?
+      KNOCKOUT_WORKER=1 "$suite_path" <"$cases" 2>"$werr" || rc=$?
     else
-      KNOCKOUT_WORKER=1 bash "$suite" <"$cases" 2>"$werr" || rc=$?
+      KNOCKOUT_WORKER=1 bash -- "$suite" <"$cases" 2>"$werr" || rc=$?
     fi
     printf '%s\n' "$rc" >"$wst"
   )
@@ -1680,13 +1686,27 @@ main() {
       ;;
   esac
 
-  parse_options "$@"
-  shift "$OPT_SHIFT"
-  # The remaining arguments are the paths of run.
-  local arg
-  for arg in "$@"; do
-    [[ "$arg" != -* || -e "$arg" ]] || usage_error "options go before paths: $arg"
+  # Options may come before or after paths; "--" ends the options.
+  local -a paths=()
+  while (( $# )); do
+    if [[ "$1" == -- ]]; then
+      shift
+      paths+=("$@")
+      break
+    elif [[ "$1" == -?* ]]; then
+      parse_options "$@"
+      if [[ "${!OPT_SHIFT}" == -- ]]; then
+        shift "$OPT_SHIFT"
+        paths+=("$@")
+        break
+      fi
+      shift "$OPT_SHIFT"
+    else
+      paths+=("$1")
+      shift
+    fi
   done
+  set -- "${paths[@]}"
   if [[ "$cmd" == discover ]]; then
     [[ "$#" -eq 0 ]] || usage_error "discover takes no path: $1"
     mapfile -t RUN_ARGS < <(discover_test_dirs)

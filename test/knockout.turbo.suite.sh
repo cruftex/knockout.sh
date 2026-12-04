@@ -1597,7 +1597,7 @@ BODY
 }
 
 t_int_commands() {
-  echo "# knockout.sh equals knockout.sh run; a file argument is an unknown command; run takes paths; options go before paths; --help; discover is explicit; python3-unittest usage"
+  echo "# knockout.sh equals knockout.sh run; a file argument is an unknown command; run takes paths; options also after paths, -- ends them; --help; discover is explicit; python3-unittest usage"
   local d here
   case_dir commands; d="$CASE_DIR"
   mkdir -p "$d/proj/knockout-tests"
@@ -1619,6 +1619,17 @@ t_int_commands() {
   local discpath_rc="$KO_RC"
   run_ko "$d/after.out" "$d/after.err" run knockout-tests -v
   local after_rc="$KO_RC"
+  run_ko "$d/aftertap.out" "$d/aftertap.err" run knockout-tests --tap-report "$d/after.tap"
+  local aftertap_rc="$KO_RC"
+  run_ko "$d/afterbad.out" "$d/afterbad.err" run knockout-tests -x
+  local afterbad_rc="$KO_RC"
+  printf 'echo "# dash"\n' >"$d/proj/-dash.sh"
+  run_ko "$d/dash.out" "$d/dash.err" run -v -- -dash.sh
+  local dash_rc="$KO_RC"
+  printf '#!/bin/sh\necho "# exe"\n' >"$d/proj/exe.sh"
+  chmod +x "$d/proj/exe.sh"
+  run_ko "$d/exe.out" "$d/exe.err" run -v exe.sh
+  local exe_rc="$KO_RC"
   run_ko "$d/help.out" "$d/help.err" --help
   local help_rc="$KO_RC"
   run_ko "$d/py1.out" "$d/py1.err" python3-unittest
@@ -1637,8 +1648,16 @@ t_int_commands() {
   assert_eq "2" "$file_rc" "file argument should be a usage error" || return
   assert_eq 'knockout.sh: unknown command: knockout-tests/a.sh; did you mean: knockout.sh run knockout-tests/a.sh (see knockout.sh --help)' \
     "$(<"$d/file.err")" "one line with a suggestion, no usage" || return
-  assert_eq "2" "$after_rc" "option after a path should be a usage error" || return
-  assert_eq 'knockout.sh: options go before paths: -v (see knockout.sh --help)' "$(<"$d/after.err")" "options after paths" || return
+  assert_eq "0" "$after_rc" "option after a path should work" || return
+  assert_contains "$d/after.out" "1/1 knockout-tests/a.sh  " || return
+  assert_eq "0" "$aftertap_rc" "option with a value after a path should work" || return
+  assert_contains "$d/after.tap" "1..1" || return
+  assert_eq "2" "$afterbad_rc" "unknown option after a path should be a usage error" || return
+  assert_eq 'knockout.sh: unknown option: -x (see knockout.sh --help)' "$(<"$d/afterbad.err")" "unknown option after paths" || return
+  assert_eq "0" "$dash_rc" "a path after -- may begin with -" || return
+  assert_contains "$d/dash.out" "1/1 -dash.sh  " || return
+  assert_eq "0" "$exe_rc" "an executable named without a / runs from the cwd, not PATH" || return
+  assert_contains "$d/exe.out" "1/1 exe.sh  " || return
   assert_eq "0" "$help_rc" "--help should succeed" || return
   assert_contains "$d/help.out" "usage: ${KO_UNDER_TEST##*/} [run] [OPTIONS] [PATH...]" || return
   assert_file_empty "$d/help.err" || return

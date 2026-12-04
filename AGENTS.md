@@ -28,7 +28,7 @@ follow them unless the user decides otherwise.
   that suites need is emitted by knockout.sh itself (`knockout.sh fn-suite`).
 - **The first positional argument is a command** (`run`, the default, `discover`, `fn-suite` and
   `python3-unittest`); anything else is an error. Tests are selected by `run PATH…` (test dirs or
-  test files, options before paths) or by `discover`. A single case is run by calling its suite
+  test files, options before or after paths, `--` ends them) or by `discover`. A single case is run by calling its suite
   directly.
 
 ## Conventions
@@ -47,7 +47,7 @@ follow them unless the user decides otherwise.
 | `knockout.sh` = `knockout.sh run` | runs the cwd's test dir: `knockout-tests/` in it and `.` if marked; else a one-line error (make style) |
 | `knockout.sh run PATH…` | runs the given test dirs (non-recursive) and test files in order |
 | `knockout.sh discover` | runs all test dirs below the cwd (hidden dirs skipped, sorted) |
-| Options (before paths) | `-v`/`--verbose` repeatable: `-v` one line per test, `-vv` + stdout/stderr pass-through, `-vvv` + `set -x` for fn-suite cases (trace to the runner's stderr via `KNOCKOUT_XTRACE_FD`); `-k`/`--keep-tmp` keep tmpdir, `--tap-report`/`--junit-report <file>` (or `=<file>`) reports; `-j` is reserved for parallel jobs |
+| Options (before or after paths) | `-v`/`--verbose` repeatable: `-v` one line per test, `-vv` + stdout/stderr pass-through, `-vvv` + `set -x` for fn-suite cases (trace to the runner's stderr via `KNOCKOUT_XTRACE_FD`); `-k`/`--keep-tmp` keep tmpdir, `--tap-report`/`--junit-report <file>` (or `=<file>`) reports; `-j` is reserved for parallel jobs |
 | `knockout.sh --version` (`-V`) | prints the resolved Git version or the version stamped into the installed copy |
 | `knockout.sh --help` (`-h`) | usage on stdout, exit 0; both must be used alone |
 | Exit status | 0 passed/skipped, 1 a test failed or did not run, 2 knockout.sh could not run (usage error, no test dir, `die`) |

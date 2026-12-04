@@ -191,8 +191,9 @@ knockout.sh python3-unittest discover [-s START] [-t TOP] [TEST_ID]   # Python u
 ```
 
 - The first positional argument is always a command: `run` (the default),
-  `discover`, `fn-suite` or `python3-unittest`. Paths need an explicit `run`;
-  options come before them.
+  `discover`, `fn-suite` or `python3-unittest`. Paths need an explicit `run`.
+  Options may come before or after the paths (`knockout.sh run test -v`); `--`
+  ends the options, e.g. for a path that begins with `-`.
 - `run PATH...` runs the given test directories and test files in argument order.
   Directories expand to the files they contain (non-recursive). A single test
   can also be called directly.
