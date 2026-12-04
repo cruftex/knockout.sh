@@ -100,8 +100,8 @@ print_draft_and_next_steps() {
     printf '%s\n' 'Could not fetch the release notes; see the draft on GitHub.'
   fi
   printf '\nNext:\n'
-  printf '  1. Write the release notes: run $release-summary in Codex.\n'
-  printf '  2. Open %s, replace the notes, check both assets.\n' "$url"
+  printf '  1. Write the release notes to output/release-notes.md: run $release-summary in Codex.\n'
+  printf '  2. Open %s, replace the notes with output/release-notes.md, check both assets.\n' "$url"
   printf '  3. Publish the draft.\n'
 }
 

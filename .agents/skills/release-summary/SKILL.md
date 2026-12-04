@@ -29,5 +29,8 @@ user-visible effect. Keep all three Markdown headings in this order:
 - `## Bug Fixes` for corrected behavior.
 
 Use concise bullets and put each change in one section. Use `None.` for
-any empty section. Return the Markdown in chat so the user can paste it
-into their GitHub draft. Keep the repository and GitHub release unchanged.
+any empty section. Write the Markdown to `output/release-notes.md`,
+replacing an existing file, and tell the user the path so they can paste
+it into their GitHub draft. Run this after `scripts/build.sh`, which
+replaces `output/`. `output/` is ignored by Git; change no other file in
+the repository and leave the GitHub release unchanged.

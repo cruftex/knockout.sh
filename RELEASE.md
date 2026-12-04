@@ -59,5 +59,17 @@ retests, creates and pushes the tag `v` + VERSION, creates a draft release and
 uploads both assets. Rerun it to retry a failed step. It needs GitHub CLI
 (`gh`) authentication and `main` to match GitHub. At the end it prints the
 notes GitHub generated for the draft and the next steps: write the release
-notes with the `release-summary` skill, put them into the draft, and publish
-the draft on GitHub.
+notes with the `release-summary` skill, which puts them in
+`output/release-notes.md`, paste them into the draft, and publish the draft
+on GitHub.
+
+### Release notes
+
+The `release-summary` agent skill in `.agents/skills/release-summary/SKILL.md`
+drafts the notes: run `$release-summary` in Codex (or ask another agent to
+follow that file) after `scripts/build.sh`, which replaces `output/`. It
+compares `HEAD` with the last published GitHub release (or a base tag you
+give it) and writes `output/release-notes.md` with three sections:
+Incompatible Changes, Highlights and Bug Fixes. It changes no tracked file
+and leaves the GitHub release alone. Review the notes before you paste them
+into the draft.
